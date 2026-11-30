@@ -241,6 +241,16 @@ contextBridge.exposeInMainWorld('studioApi', {
   rotateKeyToSeedPhrase: (wordCount?: 12 | 24) => ipcRenderer.invoke('studio:data-seed-rotate', wordCount),
   previewSeedPhraseKey: (phrase: string) => ipcRenderer.invoke('studio:data-seed-preview', phrase),
   restoreKeyFromSeedPhrase: (phrase: string) => ipcRenderer.invoke('studio:data-seed-restore', phrase),
+  getSocialRecoveryState: () => ipcRenderer.invoke('studio:recovery-get-state'),
+  setSocialRecoveryPolicy: (threshold: number, guardianSiteUrls: string[]) =>
+    ipcRenderer.invoke('studio:recovery-set-policy', threshold, guardianSiteUrls),
+  clearSocialRecoveryPolicy: () => ipcRenderer.invoke('studio:recovery-clear-policy'),
+  createSocialRecoveryRequest: (oldPublicKeyPem: string) =>
+    ipcRenderer.invoke('studio:recovery-create-request', oldPublicKeyPem),
+  coSignFriendRecoveryRequest: (requestObj: unknown) =>
+    ipcRenderer.invoke('studio:recovery-cosign', requestObj),
+  applySocialRecoveryCertificate: (certObj: unknown) =>
+    ipcRenderer.invoke('studio:recovery-apply-cert', certObj),
   compactDatabase: () => ipcRenderer.invoke('studio:data-compact-db'),
   checkDatabaseIntegrity: () => ipcRenderer.invoke('studio:data-check-integrity'),
   cleanUnusedMedia: () => ipcRenderer.invoke('studio:data-clean-unused-media'),

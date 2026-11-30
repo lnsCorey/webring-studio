@@ -40,6 +40,69 @@ export const KeyRotationCertificateSchema = z.object({
 export type KeyRotationCertificate = z.infer<typeof KeyRotationCertificateSchema>;
 
 /**
+ * M-of-N Social Recovery Guardian entry (a trusted friend whose Ed25519 key can co-sign recovery).
+ */
+export const RecoveryGuardianSchema = z.object({
+  did: z.string(),
+  siteUrl: z.string(),
+  displayName: z.string().optional(),
+  publicKeyPem: z.string(),
+  publicKeyFingerprint: z.string(),
+});
+export type RecoveryGuardian = z.infer<typeof RecoveryGuardianSchema>;
+
+/**
+ * Owner-signed Social Recovery Policy published in /.well-known/did.json and /api/manifest.json.
+ * Signed by the owner's current Ed25519 key so peers/hubs can verify which guardians were authorized
+ * before the key was lost.
+ */
+export const SocialRecoveryPolicySchema = z.object({
+  type: z.literal('webring-social-recovery-policy').default('webring-social-recovery-policy'),
+  did: z.string(),
+  siteUrl: z.string(),
+  threshold: z.number().int().min(1).max(20),
+  guardians: z.array(RecoveryGuardianSchema).min(1).max(20),
+  updatedAt: z.string(),
+  proof: SignatureProofSchema,
+});
+export type SocialRecoveryPolicy = z.infer<typeof SocialRecoveryPolicySchema>;
+
+export const GuardianCoSignatureSchema = z.object({
+  guardianDid: z.string(),
+  guardianSiteUrl: z.string(),
+  guardianPublicKeyPem: z.string(),
+  signedAt: z.string(),
+  proof: SignatureProofSchema,
+});
+export type GuardianCoSignature = z.infer<typeof GuardianCoSignatureSchema>;
+
+export const SocialRecoveryRequestSchema = z.object({
+  type: z.literal('webring-social-recovery').default('webring-social-recovery'),
+  did: z.string(),
+  siteUrl: z.string(),
+  oldPublicKeyPem: z.string(),
+  newPublicKeyPem: z.string(),
+  requestedAt: z.string(),
+});
+export type SocialRecoveryRequest = z.infer<typeof SocialRecoveryRequestSchema>;
+
+/**
+ * M-of-N Social Recovery Certificate: replaces a lost Ed25519 key when >= policy.threshold
+ * distinct guardians from the old-key-signed `policy` co-sign the recovery request.
+ */
+export const SocialRecoveryCertificateSchema = SocialRecoveryRequestSchema.extend({
+  policy: SocialRecoveryPolicySchema,
+  signatures: z.array(GuardianCoSignatureSchema).min(1).max(20),
+});
+export type SocialRecoveryCertificate = z.infer<typeof SocialRecoveryCertificateSchema>;
+
+export const KeyRotationEntrySchema = z.union([
+  KeyRotationCertificateSchema,
+  SocialRecoveryCertificateSchema,
+]);
+export type KeyRotationEntry = z.infer<typeof KeyRotationEntrySchema>;
+
+/**
  * W3C / ATProto compatible did:web Document (/.well-known/did.json)
  */
 export const DidDocumentSchema = z.object({
@@ -62,7 +125,8 @@ export const DidDocumentSchema = z.object({
       serviceEndpoint: z.string(),
     })
   ),
-  keyRotations: z.array(KeyRotationCertificateSchema).optional().catch(undefined),
+  recoveryPolicy: SocialRecoveryPolicySchema.optional().catch(undefined),
+  keyRotations: z.array(KeyRotationEntrySchema).optional().catch(undefined),
 });
 export type DidDocument = z.infer<typeof DidDocumentSchema>;
 
@@ -95,7 +159,8 @@ export const WebringManifestSchema = z.object({
    * current can skip the site, and otherwise fetch only the documents whose fingerprint changed.
    */
   documents: z.record(z.string(), z.object({ sha256: z.string() })).optional().catch(undefined),
-  keyRotations: z.array(KeyRotationCertificateSchema).optional().catch(undefined),
+  recoveryPolicy: SocialRecoveryPolicySchema.optional().catch(undefined),
+  keyRotations: z.array(KeyRotationEntrySchema).optional().catch(undefined),
   proof: SignatureProofSchema.optional(),
 });
 export type WebringManifest = z.infer<typeof WebringManifestSchema>;
@@ -1155,15 +1220,183 @@ export function createKeyRotationCertificate(params: {
 }
 
 /**
- * Verifies whether a list of KeyRotationCertificates forms a valid Ed25519-signed chain
- * from `pinnedPublicKeyPem` to `targetPublicKeyPem` for the given `did` and `siteUrl`.
+ * Signs an M-of-N SocialRecoveryPolicy with the owner's current Ed25519 private key.
+ */
+export function createSocialRecoveryPolicy(params: {
+  siteUrl: string;
+  threshold: number;
+  guardians: RecoveryGuardian[];
+  ownerPrivateKeyPem: string;
+  updatedAt?: string;
+}): SocialRecoveryPolicy {
+  const siteUrl = normalizeSiteUrl(params.siteUrl);
+  const did = siteUrlToDidWeb(siteUrl);
+  const deduped: RecoveryGuardian[] = [];
+  const seen = new Set<string>();
+  for (const g of params.guardians) {
+    const key = g.did.trim().toLowerCase();
+    if (!key || seen.has(key) || !g.publicKeyPem.trim()) continue;
+    seen.add(key);
+    deduped.push({
+      did: g.did.trim(),
+      siteUrl: normalizeSiteUrl(g.siteUrl),
+      ...(g.displayName ? { displayName: g.displayName.trim() } : {}),
+      publicKeyPem: g.publicKeyPem.trim(),
+      publicKeyFingerprint: publicKeyFingerprint(g.publicKeyPem),
+    });
+  }
+  if (deduped.length === 0) {
+    throw new Error('At least one verified friend guardian is required.');
+  }
+  const threshold = Math.max(1, Math.min(deduped.length, Math.floor(params.threshold)));
+  const updatedAt = params.updatedAt || new Date().toISOString();
+  const unsigned = {
+    type: 'webring-social-recovery-policy' as const,
+    did,
+    siteUrl,
+    threshold,
+    guardians: deduped,
+    updatedAt,
+  };
+  return signDocument(unsigned, did, params.ownerPrivateKeyPem, updatedAt);
+}
+
+/**
+ * Builds an unsigned SocialRecoveryRequest on a replacement device to send to guardians for co-signing.
+ */
+export function createSocialRecoveryRequest(params: {
+  siteUrl: string;
+  oldPublicKeyPem: string;
+  newPublicKeyPem: string;
+  requestedAt?: string;
+}): SocialRecoveryRequest {
+  const siteUrl = normalizeSiteUrl(params.siteUrl);
+  const did = siteUrlToDidWeb(siteUrl);
+  return {
+    type: 'webring-social-recovery',
+    did,
+    siteUrl,
+    oldPublicKeyPem: params.oldPublicKeyPem.trim(),
+    newPublicKeyPem: params.newPublicKeyPem.trim(),
+    requestedAt: params.requestedAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Co-signs a friend's SocialRecoveryRequest using the guardian's Ed25519 private key.
+ */
+export function signSocialRecoveryAsGuardian(params: {
+  request: SocialRecoveryRequest;
+  guardianSiteUrl: string;
+  guardianPublicKeyPem: string;
+  guardianPrivateKeyPem: string;
+  signedAt?: string;
+}): GuardianCoSignature {
+  const guardianSiteUrl = normalizeSiteUrl(params.guardianSiteUrl);
+  const guardianDid = siteUrlToDidWeb(guardianSiteUrl);
+  const signedAt = params.signedAt || new Date().toISOString();
+  const signed = signDocument(
+    {
+      type: 'webring-social-recovery',
+      did: params.request.did,
+      siteUrl: normalizeSiteUrl(params.request.siteUrl),
+      oldPublicKeyPem: params.request.oldPublicKeyPem.trim(),
+      newPublicKeyPem: params.request.newPublicKeyPem.trim(),
+      requestedAt: params.request.requestedAt,
+    },
+    guardianDid,
+    params.guardianPrivateKeyPem,
+    signedAt
+  );
+  return {
+    guardianDid,
+    guardianSiteUrl,
+    guardianPublicKeyPem: params.guardianPublicKeyPem.trim(),
+    signedAt,
+    proof: signed.proof,
+  };
+}
+
+/**
+ * Verifies an M-of-N SocialRecoveryCertificate against a pinned `oldPublicKeyPem`:
+ *  1. `cert.policy` must be signed by `pinnedPublicKeyPem` for the same DID and siteUrl.
+ *  2. At least `cert.policy.threshold` distinct guardians listed in `cert.policy.guardians`
+ *     must have valid Ed25519 co-signatures over the canonical SocialRecoveryRequest.
+ */
+export function verifySocialRecoveryCertificate(params: {
+  cert: SocialRecoveryCertificate;
+  pinnedPublicKeyPem: string;
+  did: string;
+  siteUrl: string;
+}): boolean {
+  const { cert } = params;
+  if (!cert || cert.type !== 'webring-social-recovery') return false;
+  const expectedSite = normalizeSiteUrl(params.siteUrl);
+  if (cert.did !== params.did || normalizeSiteUrl(cert.siteUrl) !== expectedSite) return false;
+  const pinnedKey = params.pinnedPublicKeyPem.trim();
+  if ((cert.oldPublicKeyPem || '').trim() !== pinnedKey) return false;
+  if (!(cert.newPublicKeyPem || '').trim()) return false;
+
+  const policy = cert.policy;
+  if (!policy || policy.type !== 'webring-social-recovery-policy') return false;
+  if (policy.did !== params.did || normalizeSiteUrl(policy.siteUrl) !== expectedSite) return false;
+  if (!Array.isArray(policy.guardians) || policy.guardians.length === 0) return false;
+  if (policy.threshold < 1 || policy.threshold > policy.guardians.length) return false;
+  if (
+    !verifyDocumentSignature(
+      policy as unknown as Record<string, unknown> & { proof?: SignatureProof },
+      pinnedKey
+    )
+  ) {
+    return false;
+  }
+
+  const guardianByDid = new Map<string, RecoveryGuardian>();
+  for (const g of policy.guardians) {
+    if (g.did && g.publicKeyPem) {
+      guardianByDid.set(g.did.trim(), g);
+    }
+  }
+
+  const canonicalRequest = {
+    type: 'webring-social-recovery',
+    did: cert.did,
+    siteUrl: normalizeSiteUrl(cert.siteUrl),
+    oldPublicKeyPem: cert.oldPublicKeyPem.trim(),
+    newPublicKeyPem: cert.newPublicKeyPem.trim(),
+    requestedAt: cert.requestedAt,
+  };
+
+  const validGuardians = new Set<string>();
+  for (const sig of cert.signatures || []) {
+    if (!sig || !sig.guardianDid || !sig.proof) continue;
+    const gDid = sig.guardianDid.trim();
+    if (validGuardians.has(gDid)) continue;
+    const authorized = guardianByDid.get(gDid);
+    if (!authorized) continue;
+    if (sig.guardianPublicKeyPem.trim() !== authorized.publicKeyPem.trim()) continue;
+    const ok = verifyDocumentSignature(
+      { ...canonicalRequest, proof: sig.proof },
+      authorized.publicKeyPem.trim()
+    );
+    if (ok) {
+      validGuardians.add(gDid);
+    }
+  }
+
+  return validGuardians.size >= policy.threshold;
+}
+
+/**
+ * Verifies whether a list of KeyRotationCertificates and/or SocialRecoveryCertificates forms a
+ * valid Ed25519-signed chain from `pinnedPublicKeyPem` to `targetPublicKeyPem`.
  */
 export function verifyKeyRotationChain(params: {
   pinnedPublicKeyPem: string;
   targetPublicKeyPem: string;
   did: string;
   siteUrl: string;
-  certificates?: KeyRotationCertificate[];
+  certificates?: KeyRotationEntry[];
 }): boolean {
   const startKey = params.pinnedPublicKeyPem.trim();
   const targetKey = params.targetPublicKeyPem.trim();
@@ -1184,6 +1417,14 @@ export function verifyKeyRotationChain(params: {
       const nextKey = (c.newPublicKeyPem || '').trim();
       if (!nextKey || visited.has(nextKey)) return false;
       if (c.did !== params.did || normalizeSiteUrl(c.siteUrl) !== expectedSite) return false;
+      if (c.type === 'webring-social-recovery') {
+        return verifySocialRecoveryCertificate({
+          cert: c,
+          pinnedPublicKeyPem: currentKey,
+          did: params.did,
+          siteUrl: params.siteUrl,
+        });
+      }
       return verifyDocumentSignature(
         c as unknown as Record<string, unknown> & { proof?: SignatureProof },
         currentKey
@@ -1205,7 +1446,8 @@ export function buildDidDocument(
   publicKeyPem: string,
   handle?: string,
   atprotoPdsUrl?: string,
-  keyRotations?: KeyRotationCertificate[]
+  keyRotations?: KeyRotationEntry[],
+  recoveryPolicy?: SocialRecoveryPolicy
 ): DidDocument {
   const normalizedUrl = normalizeSiteUrl(siteUrl);
   const did = siteUrlToDidWeb(normalizedUrl);
@@ -1242,6 +1484,7 @@ export function buildDidDocument(
       },
     ],
     service: services,
+    ...(recoveryPolicy ? { recoveryPolicy } : {}),
     ...(keyRotations && keyRotations.length > 0 ? { keyRotations } : {}),
   };
 }
