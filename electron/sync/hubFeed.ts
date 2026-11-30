@@ -11,7 +11,7 @@ import {
   DidDocumentSchema,
   isUrlWithinSite,
   ItemsDocumentSchema,
-  KeyRotationCertificate,
+  KeyRotationEntry,
   normalizeSiteUrl,
   SharedItemType,
   SignatureProof,
@@ -436,7 +436,7 @@ export class HubFeedService {
     const pubPem = method?.publicKeyPem?.trim() || '';
     if (!pubPem) return null;
 
-    const rotations: KeyRotationCertificate[] | undefined = didParsed.data.keyRotations;
+    const rotations: KeyRotationEntry[] | undefined = didParsed.data.keyRotations;
     const pinOutcome = this.db.pinSiteKey(siteUrl, did, pubPem, rotations);
     if (pinOutcome === 'changed') {
       // Unexpected key change without a valid rotation chain: refuse zero-trust verification!

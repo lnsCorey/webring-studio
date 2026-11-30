@@ -22,17 +22,30 @@ import {
   CompleteSiteBundle,
   ConnectionsDocument,
   createKeyRotationCertificate,
+  createSocialRecoveryPolicy,
+  createSocialRecoveryRequest,
   EndorsementItem,
   FriendConnection,
   FriendKeyStatus,
   FriendVisibility,
   generateIdentityKeyPair,
+  GuardianCoSignature,
   isValidAdSlotId,
   isUrlWithinSite,
   isValidGa4MeasurementId,
   ItemsDocument,
   KeyRotationCertificate,
-  KeyRotationCertificateSchema,
+  KeyRotationEntry,
+  KeyRotationEntrySchema,
+  RecoveryGuardian,
+  signSocialRecoveryAsGuardian,
+  SocialRecoveryCertificate,
+  SocialRecoveryCertificateSchema,
+  SocialRecoveryPolicy,
+  SocialRecoveryPolicySchema,
+  SocialRecoveryRequest,
+  SocialRecoveryRequestSchema,
+  verifySocialRecoveryCertificate,
   normalizeRingPagePath,
   computeRingNeighbors,
   documentFingerprint,
@@ -2158,10 +2171,11 @@ export class StudioDatabase {
   }
 
   /**
-   * Signed key rotation certificates for this persona's current site URL, published in did.json
-   * and manifest.json so peers who pinned an earlier key can verify the rotation chain.
+   * Signed key rotation certificates (standard key rotations and M-of-N social recovery certificates)
+   * for this persona's current site URL, published in did.json and manifest.json so peers who pinned
+   * an earlier key can verify the rotation chain.
    */
-  public getKeyRotations(): KeyRotationCertificate[] {
+  public getKeyRotations(): KeyRotationEntry[] {
     const row = this.db
       .prepare("SELECT value FROM local_settings WHERE key = 'keyRotationsJson'")
       .get() as { value: string } | undefined;
@@ -2171,9 +2185,9 @@ export class StudioDatabase {
       if (!Array.isArray(parsed)) return [];
       const siteUrl = normalizeSiteUrl(this.getProfile().siteUrl);
       const did = siteUrlToDidWeb(siteUrl);
-      const valid: KeyRotationCertificate[] = [];
+      const valid: KeyRotationEntry[] = [];
       for (const item of parsed) {
-        const res = KeyRotationCertificateSchema.safeParse(item);
+        const res = KeyRotationEntrySchema.safeParse(item);
         if (res.success && normalizeSiteUrl(res.data.siteUrl) === siteUrl && res.data.did === did) {
           valid.push(res.data);
         }
@@ -2182,6 +2196,194 @@ export class StudioDatabase {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Returns the persona's signed M-of-N Social Recovery policy (if configured and matching the
+   * current site URL and DID), published in /.well-known/did.json.
+   */
+  public getSocialRecoveryPolicy(): SocialRecoveryPolicy | null {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'socialRecoveryPolicyJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) return null;
+    try {
+      const parsed = SocialRecoveryPolicySchema.safeParse(JSON.parse(row.value));
+      if (!parsed.success) return null;
+      const siteUrl = normalizeSiteUrl(this.getProfile().siteUrl);
+      const did = siteUrlToDidWeb(siteUrl);
+      if (normalizeSiteUrl(parsed.data.siteUrl) !== siteUrl || parsed.data.did !== did) {
+        return null;
+      }
+      return parsed.data;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Configures and signs an M-of-N Social Recovery policy using pinned Ed25519 keys from the
+   * persona's trusted friends list. Clears published document stamps so did.json is re-published.
+   */
+  public setSocialRecoveryPolicy(threshold: number, guardianSiteUrls: string[]): SocialRecoveryPolicy {
+    const profile = this.getProfile();
+    const { privateKeyPem } = this.getKeys();
+    const friends = this.getFriends();
+    const byUrl = new Map(friends.map((f) => [normalizeSiteUrl(f.siteUrl), f]));
+
+    const guardians: RecoveryGuardian[] = [];
+    const seenDids = new Set<string>();
+    for (const rawUrl of guardianSiteUrls) {
+      const norm = normalizeSiteUrl(rawUrl);
+      const friend = byUrl.get(norm);
+      if (!friend) {
+        throw new Error(`Friend not found for guardian URL: ${rawUrl}`);
+      }
+      if (!friend.pinnedPublicKeyPem || !friend.did) {
+        throw new Error(`Friend "${friend.displayName || friend.siteUrl}" does not have a pinned Ed25519 key yet. Sync their site first.`);
+      }
+      if (seenDids.has(friend.did)) continue;
+      seenDids.add(friend.did);
+      guardians.push({
+        did: friend.did,
+        siteUrl: normalizeSiteUrl(friend.siteUrl),
+        publicKeyPem: friend.pinnedPublicKeyPem,
+        publicKeyFingerprint: publicKeyFingerprint(friend.pinnedPublicKeyPem),
+        displayName: friend.displayName || friend.handle || friend.siteUrl,
+      });
+    }
+
+    if (guardians.length === 0) {
+      throw new Error('Select at least 1 guardian with a pinned Ed25519 key.');
+    }
+    const clampedThreshold = Math.floor(threshold);
+    if (!Number.isFinite(clampedThreshold) || clampedThreshold < 1 || clampedThreshold > guardians.length) {
+      throw new Error(`Threshold M must be between 1 and ${guardians.length}.`);
+    }
+
+    const policy = createSocialRecoveryPolicy({
+      siteUrl: profile.siteUrl,
+      threshold: clampedThreshold,
+      guardians,
+      ownerPrivateKeyPem: privateKeyPem,
+    });
+
+    this.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO local_settings (key, value) VALUES ('socialRecoveryPolicyJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+        .run(JSON.stringify(policy));
+      this.db.exec('DELETE FROM published_documents');
+    });
+
+    return policy;
+  }
+
+  /**
+   * Removes the configured Social Recovery policy and clears published stamps so did.json updates.
+   */
+  public clearSocialRecoveryPolicy(): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM local_settings WHERE key = 'socialRecoveryPolicyJson'").run();
+      this.db.exec('DELETE FROM published_documents');
+    });
+  }
+
+  /**
+   * On a replacement device (which has a fresh Ed25519 keypair), creates a signed
+   * SocialRecoveryRequest asking guardians to co-sign a key handover from `oldPublicKeyPem`
+   * to this device's current public key.
+   */
+  public createSocialRecoveryRequestForLostKey(oldPublicKeyPem: string): SocialRecoveryRequest {
+    const trimmedOld = oldPublicKeyPem.trim();
+    if (!trimmedOld.includes('BEGIN PUBLIC KEY')) {
+      throw new Error('Please provide the lost key’s Ed25519 public key PEM.');
+    }
+    const profile = this.getProfile();
+    const { publicKeyPem } = this.getKeys();
+    if (trimmedOld === publicKeyPem.trim()) {
+      throw new Error('The lost public key is identical to this device’s current public key.');
+    }
+    return createSocialRecoveryRequest({
+      siteUrl: profile.siteUrl,
+      oldPublicKeyPem: trimmedOld,
+      newPublicKeyPem: publicKeyPem,
+    });
+  }
+
+  /**
+   * Called by a Recovery Guardian to co-sign a friend's SocialRecoveryRequest using this persona's
+   * Ed25519 private key.
+   */
+  public coSignFriendRecoveryRequest(rawRequest: unknown): GuardianCoSignature {
+    const parsed = SocialRecoveryRequestSchema.safeParse(rawRequest);
+    if (!parsed.success) {
+      throw new Error('Invalid SocialRecoveryRequest JSON.');
+    }
+    const req = parsed.data;
+    const profile = this.getProfile();
+    const { publicKeyPem, privateKeyPem } = this.getKeys();
+    return signSocialRecoveryAsGuardian({
+      request: req,
+      guardianSiteUrl: profile.siteUrl,
+      guardianPublicKeyPem: publicKeyPem,
+      guardianPrivateKeyPem: privateKeyPem,
+    });
+  }
+
+  /**
+   * Verifies a completed M-of-N SocialRecoveryCertificate against its embedded old-key-signed
+   * policy and appends it to this persona's published `keyRotations` chain so peers and hubs
+   * automatically advance their TOFU pin to this device's new key on the next publish.
+   */
+  public applySocialRecoveryCertificate(rawCert: unknown): {
+    certificate: SocialRecoveryCertificate;
+    rotationCount: number;
+  } {
+    const parsed = SocialRecoveryCertificateSchema.safeParse(rawCert);
+    if (!parsed.success) {
+      throw new Error('Invalid SocialRecoveryCertificate JSON.');
+    }
+    const cert = parsed.data;
+    const profile = this.getProfile();
+    const siteUrl = normalizeSiteUrl(profile.siteUrl);
+    const did = siteUrlToDidWeb(siteUrl);
+    const { publicKeyPem } = this.getKeys();
+
+    if (normalizeSiteUrl(cert.siteUrl) !== siteUrl || cert.did !== did) {
+      throw new Error(`Certificate siteUrl/DID (${cert.siteUrl}) does not match this persona (${siteUrl}).`);
+    }
+    if (cert.newPublicKeyPem.trim() !== publicKeyPem.trim()) {
+      throw new Error('Certificate newPublicKeyPem does not match this device’s current Ed25519 public key.');
+    }
+    if (
+      !verifySocialRecoveryCertificate({
+        cert,
+        did,
+        siteUrl,
+        pinnedPublicKeyPem: cert.oldPublicKeyPem,
+      })
+    ) {
+      throw new Error('SocialRecoveryCertificate failed cryptographic verification (check policy signature and guardian threshold).');
+    }
+
+    const existing = this.getKeyRotations();
+    const updatedRotations: KeyRotationEntry[] = [...existing, cert].slice(-10);
+
+    this.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO local_settings (key, value) VALUES ('keyRotationsJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+        .run(JSON.stringify(updatedRotations));
+      this.db.exec('DELETE FROM published_documents');
+    });
+
+    return {
+      certificate: cert,
+      rotationCount: updatedRotations.length,
+    };
   }
 
   /**
@@ -3820,7 +4022,7 @@ export class StudioDatabase {
     siteUrl: string,
     did: string,
     publicKeyPem: string,
-    keyRotations?: KeyRotationCertificate[]
+    keyRotations?: KeyRotationEntry[]
   ): 'pinned' | 'changed' {
     const normalized = normalizeSiteUrl(siteUrl);
     const existing = this.getSiteKey(normalized);
@@ -5464,12 +5666,14 @@ export class StudioDatabase {
     };
 
     const keyRotations = this.getKeyRotations();
+    const recoveryPolicy = this.getSocialRecoveryPolicy() ?? undefined;
     const didDocument = buildDidDocument(
       siteUrl,
       publicKeyPem,
       rawProfile.atprotoHandle || rawProfile.handle,
       publishSettings?.atprotoPdsUrl,
-      keyRotations
+      keyRotations,
+      recoveryPolicy
     );
 
     const profileUnsigned: ProfileDocument = {

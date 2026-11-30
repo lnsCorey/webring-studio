@@ -4,7 +4,7 @@ import { ProxyUnavailableError, requireUsableProxy } from '../security/proxyAgen
 import {
   canonicalizeJson,
   isPlaceholderSiteUrl,
-  KeyRotationCertificate,
+  KeyRotationEntry,
   normalizeSiteUrl,
   siteUrlToDidWeb,
 } from '../../src/shared/schema';
@@ -20,7 +20,7 @@ export interface SignedWebhookPingPayload {
   manifest_url: string;
   timestamp: string;
   publicKeyPem?: string;
-  keyRotations?: KeyRotationCertificate[];
+  keyRotations?: KeyRotationEntry[];
   signature: string;
 }
 
@@ -47,7 +47,7 @@ export function buildSignedWebhookPing(params: {
   timestamp: string;
   privateKeyPem: string;
   publicKeyPem?: string;
-  keyRotations?: KeyRotationCertificate[];
+  keyRotations?: KeyRotationEntry[];
 }): SignedWebhookPingPayload {
   const hasRotations = Array.isArray(params.keyRotations) && params.keyRotations.length > 0;
   const signable: Record<string, unknown> = {

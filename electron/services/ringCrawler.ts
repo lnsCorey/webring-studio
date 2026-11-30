@@ -15,7 +15,7 @@ import {
   FriendKeyStatus,
   isUrlWithinSite,
   ItemsDocumentSchema,
-  KeyRotationCertificate,
+  KeyRotationEntry,
   ManifestDocumentKey,
   normalizeSiteUrl,
   ProfileDocumentSchema,
@@ -563,7 +563,7 @@ export class RingCrawler {
 
       // Fetch DID document for public key signature verification
       let fetchedPublicKeyPem = '';
-      let didKeyRotations: KeyRotationCertificate[] | undefined = manifest.keyRotations;
+      let didKeyRotations: KeyRotationEntry[] | undefined = manifest.keyRotations;
       let didFetch: SavedCopyFetch | null = null;
       try {
         didFetch = await fetchWithSavedCopy(manifest.endpoints.did, listedFingerprint('did'));

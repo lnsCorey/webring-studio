@@ -1752,6 +1752,40 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:data-seed-restore', (_e, phrase: string) =>
     dataManagement.restoreKeyFromSeedPhrase(String(phrase || ''))
   );
+  // Phase C: M-of-N Social Recovery
+  ipcMain.handle('studio:recovery-get-state', () => {
+    const ctx = personaManager.getActiveContext();
+    const friends = ctx.db
+      .getFriends()
+      .filter((f) => Boolean(f.pinnedPublicKeyPem && f.did))
+      .map((f) => ({
+        did: f.did,
+        siteUrl: f.siteUrl,
+        displayName: f.displayName || f.handle || f.siteUrl,
+        publicKeyPem: f.pinnedPublicKeyPem!,
+      }));
+    return {
+      policy: ctx.db.getSocialRecoveryPolicy(),
+      eligibleFriends: friends,
+    };
+  });
+  ipcMain.handle('studio:recovery-set-policy', (_e, threshold: number, guardianSiteUrls: string[]) => {
+    const ctx = personaManager.getActiveContext();
+    return ctx.db.setSocialRecoveryPolicy(Number(threshold), Array.isArray(guardianSiteUrls) ? guardianSiteUrls : []);
+  });
+  ipcMain.handle('studio:recovery-clear-policy', () => {
+    personaManager.getActiveContext().db.clearSocialRecoveryPolicy();
+    return { ok: true };
+  });
+  ipcMain.handle('studio:recovery-create-request', (_e, oldPublicKeyPem: string) =>
+    personaManager.getActiveContext().db.createSocialRecoveryRequestForLostKey(String(oldPublicKeyPem || ''))
+  );
+  ipcMain.handle('studio:recovery-cosign', (_e, requestObj: unknown) =>
+    personaManager.getActiveContext().db.coSignFriendRecoveryRequest(requestObj)
+  );
+  ipcMain.handle('studio:recovery-apply-cert', (_e, certObj: unknown) =>
+    personaManager.getActiveContext().db.applySocialRecoveryCertificate(certObj)
+  );
   ipcMain.handle('studio:data-compact-db', () => dataManagement.compactActiveDatabase());
   ipcMain.handle('studio:data-check-integrity', () => dataManagement.checkActiveDatabaseIntegrity());
   ipcMain.handle('studio:data-clean-unused-media', () => dataManagement.cleanUnusedMedia());
