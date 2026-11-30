@@ -231,6 +231,16 @@ contextBridge.exposeInMainWorld('studioApi', {
   deleteBackup: (filePath: string) => ipcRenderer.invoke('studio:data-delete-backup', filePath),
   restoreBackup: (filePath: string, personaId?: string) =>
     ipcRenderer.invoke('studio:data-restore-backup', filePath, personaId),
+  pickVaultExportPath: () => ipcRenderer.invoke('studio:data-pick-vault-export'),
+  pickVaultImportPath: () => ipcRenderer.invoke('studio:data-pick-vault-import'),
+  exportPortableVault: (filePath: string, passphrase: string, options?: { includePublishCredentials?: boolean }) =>
+    ipcRenderer.invoke('studio:data-export-vault', filePath, passphrase, options),
+  inspectPortableVault: (filePath: string) => ipcRenderer.invoke('studio:data-inspect-vault', filePath),
+  restorePortableVault: (filePath: string, passphrase: string, personaId?: string) =>
+    ipcRenderer.invoke('studio:data-restore-vault', filePath, passphrase, personaId),
+  rotateKeyToSeedPhrase: (wordCount?: 12 | 24) => ipcRenderer.invoke('studio:data-seed-rotate', wordCount),
+  previewSeedPhraseKey: (phrase: string) => ipcRenderer.invoke('studio:data-seed-preview', phrase),
+  restoreKeyFromSeedPhrase: (phrase: string) => ipcRenderer.invoke('studio:data-seed-restore', phrase),
   compactDatabase: () => ipcRenderer.invoke('studio:data-compact-db'),
   checkDatabaseIntegrity: () => ipcRenderer.invoke('studio:data-check-integrity'),
   cleanUnusedMedia: () => ipcRenderer.invoke('studio:data-clean-unused-media'),

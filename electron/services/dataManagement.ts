@@ -1,6 +1,19 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { StudioDatabase } from '../db/database';
+import { publicKeyFingerprint } from '../../src/shared/schema';
+import {
+  decryptPortableVault,
+  encryptPortableVault,
+  inspectPortableVault,
+  PortableVaultMeta,
+} from '../security/recoveryVault';
+import {
+  deriveEd25519KeyPairFromPhrase,
+  generateRecoveryPhrase,
+  validateRecoveryPhrase,
+} from '../security/seedPhrase';
 import { cleanUpLibrary, MediaLibrary } from './mediaLibrary';
 import { PersonaManager } from './personaManager';
 
@@ -622,6 +635,171 @@ export class DataManagementService {
       ...restored,
       mediaAudit,
     };
+  }
+
+  /**
+   * Exports a portable, passphrase-encrypted `.webring-vault` file containing the active persona's
+   * SQLite snapshot AND unsealed Ed25519 signing keypair (re-sealed into the destination OS keychain
+   * on restore, solving cross-machine DPAPI/Keychain recovery).
+   */
+  public async exportPortableVault(
+    targetFilePath: string,
+    passphrase: string,
+    options: { includePublishCredentials?: boolean } = {}
+  ): Promise<{ filePath: string; sizeBytes: number; meta: PortableVaultMeta }> {
+    const ctx = this.personaManager.getActiveContext();
+    const profile = ctx.db.getProfile();
+    const { publicKeyPem, privateKeyPem } = ctx.db.getKeys();
+    const includeCreds = options.includePublishCredentials === true;
+    const creds = includeCreds ? ctx.db.withStoredCredentials(profile.publishSettings) : null;
+
+    const tmpPath = path.join(os.tmpdir(), `webring-vault-snap-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`);
+    try {
+      ctx.db.vacuumInto(tmpPath);
+      const dbBase64 = fs.readFileSync(tmpPath).toString('base64');
+      const now = new Date().toISOString();
+      const metaInput: Omit<PortableVaultMeta, 'format'> = {
+        createdAt: now,
+        personaLabel: ctx.persona.label,
+        displayName: profile.displayName || ctx.persona.label,
+        siteUrl: profile.siteUrl || '',
+        did: profile.did || '',
+        publicKeyFingerprint: publicKeyFingerprint(publicKeyPem),
+        includesPublishCredentials: includeCreds,
+      };
+      const envelope = encryptPortableVault(
+        metaInput,
+        {
+          dbBase64,
+          publicKeyPem,
+          privateKeyPem,
+          ...(creds
+            ? {
+                publishCredentials: {
+                  ...(creds.password ? { password: creds.password } : {}),
+                  ...(creds.githubToken ? { githubToken: creds.githubToken } : {}),
+                  ...(creds.sftpKeyPassphrase ? { sftpKeyPassphrase: creds.sftpKeyPassphrase } : {}),
+                },
+              }
+            : {}),
+        },
+        passphrase
+      );
+      fs.mkdirSync(path.dirname(targetFilePath), { recursive: true });
+      fs.writeFileSync(targetFilePath, envelope, { encoding: 'utf8', mode: 0o600 });
+      const sizeBytes = fs.statSync(targetFilePath).size;
+      return {
+        filePath: targetFilePath,
+        sizeBytes,
+        meta: { format: 'webring-vault-v1', ...metaInput },
+      };
+    } finally {
+      if (fs.existsSync(tmpPath)) {
+        fs.rmSync(tmpPath, { force: true });
+      }
+    }
+  }
+
+  public inspectPortableVaultFile(filePath: string): PortableVaultMeta {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return inspectPortableVault(raw);
+  }
+
+  /**
+   * Decrypts a `.webring-vault` file, restores the SQLite database for the active persona,
+   * and re-seals the Ed25519 private key (and optional publishing credentials) into this machine's
+   * OS keychain.
+   */
+  public restorePortableVault(
+    filePath: string,
+    passphrase: string,
+    personaId?: string
+  ): RestoreBackupResult & { meta: PortableVaultMeta; publicKeyFingerprint: string } {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const { meta, payload } = decryptPortableVault(raw, passphrase);
+    const tmpPath = path.join(os.tmpdir(), `webring-vault-restore-${Date.now()}-${Math.random().toString(16).slice(2)}.sqlite`);
+    try {
+      fs.writeFileSync(tmpPath, Buffer.from(payload.dbBase64, 'base64'), { mode: 0o600 });
+      const targetPersonaId = personaId || this.personaManager.getActivePersonaId();
+      const restored = this.personaManager.restorePersonaDatabase(targetPersonaId, tmpPath);
+      const active = this.personaManager.getActiveContext();
+      const installed = active.db.installKeyPair(payload.publicKeyPem, payload.privateKeyPem, {
+        clearPublishedStamps: false,
+      });
+      if (payload.publishCredentials) {
+        const patch: Record<string, string> = {};
+        if (payload.publishCredentials.password) patch.password = payload.publishCredentials.password;
+        if (payload.publishCredentials.githubToken) patch.githubToken = payload.publishCredentials.githubToken;
+        if (payload.publishCredentials.sftpKeyPassphrase) patch.sftpKeyPassphrase = payload.publishCredentials.sftpKeyPassphrase;
+        if (Object.keys(patch).length > 0) {
+          active.db.updateProfile({ publishSettings: patch }, { allowPlaintext: true });
+        }
+      }
+      const mediaAudit = auditPersonaMedia(active.db, active.mediaLibrary);
+      return {
+        ...restored,
+        mediaAudit,
+        meta,
+        publicKeyFingerprint: installed.publicKeyFingerprint,
+      };
+    } finally {
+      if (fs.existsSync(tmpPath)) {
+        fs.rmSync(tmpPath, { force: true });
+      }
+    }
+  }
+
+  /**
+   * Rotates the active persona's signing key to a deterministic Ed25519 keypair derived from a
+   * newly generated 12- or 24-word recovery phrase, issuing a signed KeyRotationCertificate so
+   * peers and Hubs automatically advance their TOFU pin.
+   */
+  public rotateKeyToSeedPhrase(wordCount: 12 | 24 = 12): {
+    phrase: string;
+    publicKeyFingerprint: string;
+    rotationCount: number;
+  } {
+    const phrase = generateRecoveryPhrase(wordCount);
+    const derived = deriveEd25519KeyPairFromPhrase(phrase);
+    const active = this.personaManager.getActiveContext();
+    const rotated = active.db.rotateSigningKeys({
+      publicKeyPem: derived.publicKeyPem,
+      privateKeyPem: derived.privateKeyPem,
+    });
+    return {
+      phrase,
+      publicKeyFingerprint: rotated.publicKeyFingerprint,
+      rotationCount: rotated.rotationCount,
+    };
+  }
+
+  public previewSeedPhraseKey(phrase: string): {
+    valid: boolean;
+    wordCount: number;
+    publicKeyFingerprint?: string;
+    error?: string;
+  } {
+    const check = validateRecoveryPhrase(phrase);
+    if (!check.valid) {
+      return { valid: false, wordCount: check.wordCount, error: check.error };
+    }
+    const derived = deriveEd25519KeyPairFromPhrase(check.normalized);
+    return {
+      valid: true,
+      wordCount: check.wordCount,
+      publicKeyFingerprint: derived.publicKeyFingerprint,
+    };
+  }
+
+  public restoreKeyFromSeedPhrase(phrase: string): {
+    publicKeyPem: string;
+    publicKeyFingerprint: string;
+  } {
+    const derived = deriveEd25519KeyPairFromPhrase(phrase);
+    const active = this.personaManager.getActiveContext();
+    return active.db.installKeyPair(derived.publicKeyPem, derived.privateKeyPem, {
+      clearPublishedStamps: true,
+    });
   }
 
   public compactActiveDatabase(): { beforeBytes: number; afterBytes: number; freedBytes: number } {
