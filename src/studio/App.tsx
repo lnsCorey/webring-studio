@@ -28,6 +28,17 @@ import { HorizontalTabs } from './HorizontalTabs';
 import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
 import { AdvancedSettingsView, AutoPublishTriggersView } from './AdvancedSettingsView';
 import { HostSwitchModal } from './HostSwitchModal';
+import {
+  DEFAULT_FEED_RANKING,
+  FeedRankingConfig,
+  FeedRankingContext,
+  isCloseFriendRelationship,
+  loadFeedRankingConfig,
+  normalizeSiteKey,
+  rankFeedEntries,
+  saveFeedRankingConfig,
+} from './feedRanking';
+import { FeedRankingControls, FeedScoreBadge } from './FeedRankingControls';
 import { MediaLibraryView } from './MediaLibraryView';
 import { PostsLibraryView } from './PostsLibraryView';
 import { EMPTY_POST_EXTRAS, PostExtrasDraft, extrasToFields } from './PostExtras';
@@ -934,6 +945,7 @@ export const App: React.FC = () => {
   const [incomingFriendNotice, setIncomingFriendNotice] = useState<{ link: string; at: number } | null>(null);
   const [pendingHubAuth, setPendingHubAuth] = useState<HubAuthRequestView | null>(null);
   const [feedScope, setFeedScopeState] = useState<FeedScope>(loadFeedScope);
+  const [feedRanking, setFeedRankingState] = useState<FeedRankingConfig>(() => ({ ...DEFAULT_FEED_RANKING }));
   useEffect(() => {
     setOpenFeedAlbum(null);
   }, [feedScope, activeTab]);
@@ -2999,7 +3011,45 @@ export const App: React.FC = () => {
         };
       }),
   ];
-  const visibleFeed = (
+  useEffect(() => {
+    setFeedRankingState(loadFeedRankingConfig(activePersonaId));
+  }, [activePersonaId]);
+  const handleUpdateFeedRanking = (next: FeedRankingConfig) => {
+    setFeedRankingState(next);
+    saveFeedRankingConfig(activePersonaId, next);
+  };
+
+  const rankingContext: FeedRankingContext = (() => {
+    const closeFriendUrls = new Set<string>();
+    for (const f of allFriends) {
+      if (isCloseFriendRelationship(f.relationship)) {
+        closeFriendUrls.add(normalizeSiteKey(f.siteUrl));
+      }
+    }
+    const userInterests = new Set<string>(
+      (bundle?.profile.interests || []).map((i) => i.trim().toLowerCase()).filter(Boolean)
+    );
+    const commentCounts = new Map<string, number>();
+    for (const c of networkFeed) {
+      if (c.entryType === 'comment' && c.targetUrl) {
+        commentCounts.set(c.targetUrl, (commentCounts.get(c.targetUrl) || 0) + 1);
+      }
+    }
+    for (const c of bundle?.items.items || []) {
+      if (c.type === 'comment' && c.targetUrl) {
+        commentCounts.set(c.targetUrl, (commentCounts.get(c.targetUrl) || 0) + 1);
+      }
+    }
+    const endorsementCounts = new Map<string, number>();
+    for (const e of allEndorsements) {
+      if (e.targetCanonicalUrl) {
+        endorsementCounts.set(e.targetCanonicalUrl, (endorsementCounts.get(e.targetCanonicalUrl) || 0) + 1);
+      }
+    }
+    return { closeFriendUrls, userInterests, commentCounts, endorsementCounts };
+  })();
+
+  const rawVisibleFeed = (
     feedScope === 'saved'
       ? []
       : feedScope === 'friends'
@@ -3007,9 +3057,10 @@ export const App: React.FC = () => {
         : feedScope === 'me'
           ? myFeedEntries
           : [...networkFeed, ...myFeedEntries]
-  )
-    .filter((entry) => entry.entryType !== 'comment')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  ).filter((entry) => entry.entryType !== 'comment');
+  const rankedVisibleFeed = rankFeedEntries(rawVisibleFeed, rankingContext, feedRanking);
+  const visibleFeed = rankedVisibleFeed.map((r) => r.entry);
+  const scoreBreakdownById = new Map(rankedVisibleFeed.map((r) => [r.entry.id, r.breakdown]));
 
   const savedByUrl = new Map(savedPosts.map((s) => [s.canonicalUrl, s]));
 
@@ -5253,6 +5304,10 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
+              {feedScope !== 'saved' && (
+                <FeedRankingControls config={feedRanking} onChange={handleUpdateFeedRanking} />
+              )}
+
               <p className="text-xs text-slate-400">
                 Showing {visibleFeed.length} entr{visibleFeed.length === 1 ? 'y' : 'ies'} from{' '}
                 {new Set(visibleFeed.map((e) => e.friendSiteUrl)).size} site(s)
@@ -5386,6 +5441,12 @@ export const App: React.FC = () => {
                                           ✓ Verified DID Signature
                                         </span>
                                       )
+                                    )}
+                                    {feedRanking.mode === 'ranked' && scoreBreakdownById.get(entry.id) && (
+                                      <FeedScoreBadge
+                                        breakdown={scoreBreakdownById.get(entry.id)!}
+                                        gravity={feedRanking.gravity}
+                                      />
                                     )}
                                   </div>
                                   <p className="text-[11px] text-slate-400 font-mono truncate">
