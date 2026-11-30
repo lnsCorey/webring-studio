@@ -13,7 +13,7 @@ export type SchedulePreset =
   | { kind: 'daily'; time: string }
   | { kind: 'weekly'; weekday: number; time: string };
 
-export type PublishDestination = 'local' | 'remote' | 'github';
+export type PublishDestination = 'local' | 'remote' | 'github' | 'relay';
 export type ScheduledJobKind = 'sync' | 'publish';
 
 export interface JobResult {

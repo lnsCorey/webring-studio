@@ -145,7 +145,12 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:publish-remote', settings, options),
   publishGithub: (settings: unknown, options?: { includeAgentChanges?: boolean }) =>
     ipcRenderer.invoke('studio:publish-github', settings, options),
-  unpublishOldHost: (method: 'github' | 'remote') =>
+  publishRelay: (settings: unknown, options?: { includeAgentChanges?: boolean }) =>
+    ipcRenderer.invoke('studio:publish-relay', settings, options),
+  probeRelay: (relayUrl: string) => ipcRenderer.invoke('studio:relay-probe', relayUrl),
+  claimRelaySlot: (params: { relayUrl: string; handle: string; inviteCode?: string }) =>
+    ipcRenderer.invoke('studio:relay-claim', params),
+  unpublishOldHost: (method: 'github' | 'remote' | 'relay') =>
     ipcRenderer.invoke('studio:unpublish-old-host', method),
   checkGithubRepo: (settings: unknown) => ipcRenderer.invoke('studio:check-github-repo', settings),
   getSetupStatus: (options?: { checkGitHub?: boolean }) => ipcRenderer.invoke('studio:setup-status', options),

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Globe, Server, Trash2, UploadCloud, X } from 'lucide-react';
+import { AlertTriangle, Cloud, Globe, Server, Trash2, UploadCloud, X } from 'lucide-react';
+
+export type HostSwitchMethod = 'github' | 'remote' | 'relay';
 
 export interface HostSwitchModalProps {
-  previousMethod: 'github' | 'remote';
+  previousMethod: HostSwitchMethod;
   previousLabel: string;
   previousSiteUrl: string;
-  nextMethod: 'github' | 'remote';
+  nextMethod: HostSwitchMethod;
   nextLabel: string;
   nextSiteUrl: string;
   busy: boolean;
@@ -15,8 +17,10 @@ export interface HostSwitchModalProps {
   onCancel: () => void;
 }
 
-function methodLabel(method: 'github' | 'remote'): string {
-  return method === 'github' ? 'GitHub Pages' : 'Web Host (SFTP / FTP)';
+function methodLabel(method: HostSwitchMethod): string {
+  if (method === 'github') return 'GitHub Pages';
+  if (method === 'relay') return 'Community Relay';
+  return 'Web Host (SFTP / FTP)';
 }
 
 function normalizeUrl(u: string): string {
@@ -74,6 +78,8 @@ export const HostSwitchModal: React.FC<HostSwitchModalProps> = ({
             <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold flex items-center gap-1.5">
               {previousMethod === 'github' ? (
                 <Globe className="w-3.5 h-3.5 text-slate-400" />
+              ) : previousMethod === 'relay' ? (
+                <Cloud className="w-3.5 h-3.5 text-slate-400" />
               ) : (
                 <Server className="w-3.5 h-3.5 text-slate-400" />
               )}
@@ -86,6 +92,8 @@ export const HostSwitchModal: React.FC<HostSwitchModalProps> = ({
             <div className="text-[10px] uppercase tracking-wider text-indigo-300 font-semibold flex items-center gap-1.5">
               {nextMethod === 'github' ? (
                 <Globe className="w-3.5 h-3.5 text-indigo-300" />
+              ) : nextMethod === 'relay' ? (
+                <Cloud className="w-3.5 h-3.5 text-indigo-300" />
               ) : (
                 <Server className="w-3.5 h-3.5 text-indigo-300" />
               )}
@@ -116,7 +124,9 @@ export const HostSwitchModal: React.FC<HostSwitchModalProps> = ({
           <p className="text-[11px] text-slate-400">
             {previousMethod === 'github'
               ? 'Deleting the old GitHub Pages site disables GitHub Pages on that repository while preserving your repo and commit history.'
-              : 'Deleting the old Web Host site removes only Webring Studio-managed files recorded in your publish ledger — unrelated files on your host are never touched.'}
+              : previousMethod === 'relay'
+                ? 'Deleting the old Community Relay site sends a signed cleanup request removing your hosted files from the relay slot.'
+                : 'Deleting the old Web Host site removes only Webring Studio-managed files recorded in your publish ledger — unrelated files on your host are never touched.'}
           </p>
         </div>
 

@@ -159,9 +159,12 @@ interface PublishSettingsState {
   githubBranch?: string;
   githubToken?: string;
   githubCustomDomain?: string;
-  deployMethod?: 'github' | 'remote';
+  relayUrl?: string;
+  relayHandle?: string;
+  relayInviteCode?: string;
+  deployMethod?: 'github' | 'remote' | 'relay';
   lastDeployedTarget?: {
-    method: 'github' | 'remote';
+    method: 'github' | 'remote' | 'relay';
     siteUrl: string;
     label: string;
     publishedAt: string;
@@ -724,9 +727,39 @@ declare global {
         filesPublished: number;
         message: string;
       }>;
-      unpublishOldHost?: (method: 'github' | 'remote') => Promise<{
+      publishRelay?: (settings: unknown, options?: PublishHeldOptions) => Promise<{
         success: boolean;
-        method: 'github' | 'remote';
+        destination: string;
+        filesPublished: number;
+        message: string;
+      }>;
+      probeRelay?: (relayUrl: string) => Promise<{
+        ok: boolean;
+        baseUrl?: string;
+        requireInviteCode?: boolean;
+        maxSlotBytes?: number;
+        maxFileBytes?: number;
+        maxSlots?: number;
+        slotCount?: number;
+        message?: string;
+      }>;
+      claimRelaySlot?: (params: {
+        relayUrl: string;
+        handle: string;
+        inviteCode?: string;
+      }) => Promise<{
+        ok: boolean;
+        alreadyClaimed?: boolean;
+        handle?: string;
+        did?: string;
+        siteUrl?: string;
+        quotaBytes?: number;
+        usedBytes?: number;
+        message?: string;
+      }>;
+      unpublishOldHost?: (method: 'github' | 'remote' | 'relay') => Promise<{
+        success: boolean;
+        method: 'github' | 'remote' | 'relay';
         removedFiles: number;
         message: string;
       }>;
@@ -1137,12 +1170,24 @@ export const App: React.FC = () => {
   const [githubChecking, setGithubChecking] = useState(false);
   const [githubDeploying, setGithubDeploying] = useState(false);
   const [pendingHostSwitch, setPendingHostSwitch] = useState<{
-    previousMethod: 'github' | 'remote';
+    previousMethod: 'github' | 'remote' | 'relay';
     previousLabel: string;
     previousSiteUrl: string;
-    nextMethod: 'github' | 'remote';
+    nextMethod: 'github' | 'remote' | 'relay';
     nextLabel: string;
     nextSiteUrl: string;
+  } | null>(null);
+  const [relayProbing, setRelayProbing] = useState(false);
+  const [relayClaiming, setRelayClaiming] = useState(false);
+  const [relayDeploying, setRelayDeploying] = useState(false);
+  const [relayProbeInfo, setRelayProbeInfo] = useState<{
+    ok: boolean;
+    baseUrl?: string;
+    requireInviteCode?: boolean;
+    maxSlotBytes?: number;
+    maxSlots?: number;
+    slotCount?: number;
+    message?: string;
   } | null>(null);
   const [hostSwitchBusy, setHostSwitchBusy] = useState(false);
   const [hostSwitchError, setHostSwitchError] = useState<string | null>(null);
@@ -2780,14 +2825,21 @@ export const App: React.FC = () => {
   } | null>(null);
   const [sftpKeyRefresh, setSftpKeyRefresh] = useState(0);
 
-  const activeDeployMethod: 'github' | 'remote' =
-    publishSettings.deployMethod === 'github' || publishSettings.deployMethod === 'remote'
+  const activeDeployMethod: 'github' | 'remote' | 'relay' =
+    publishSettings.deployMethod === 'github' ||
+    publishSettings.deployMethod === 'remote' ||
+    publishSettings.deployMethod === 'relay'
       ? publishSettings.deployMethod
-      : publishSettings.host?.trim() && !(publishSettings.githubOwner?.trim() || publishSettings.githubRepo?.trim())
-        ? 'remote'
-        : 'github';
+      : publishSettings.relayUrl?.trim() &&
+          publishSettings.relayHandle?.trim() &&
+          !(publishSettings.githubOwner?.trim() || publishSettings.githubRepo?.trim()) &&
+          !publishSettings.host?.trim()
+        ? 'relay'
+        : publishSettings.host?.trim() && !(publishSettings.githubOwner?.trim() || publishSettings.githubRepo?.trim())
+          ? 'remote'
+          : 'github';
 
-  const handleSelectDeployMethod = async (method: 'github' | 'remote') => {
+  const handleSelectDeployMethod = async (method: 'github' | 'remote' | 'relay') => {
     const nextSettings: PublishSettingsState = { ...publishSettings, deployMethod: method };
     setPublishSettings(nextSettings);
     if (window.studioApi) {
@@ -2797,7 +2849,9 @@ export const App: React.FC = () => {
     notify(
       method === 'github'
         ? 'Active Deploy Method set to Via GitHub Pages (Auto-Publish destination updated).'
-        : 'Active Deploy Method set to Via Web Host (Auto-Publish destination updated).'
+        : method === 'relay'
+          ? 'Active Deploy Method set to Via Community Relay (Auto-Publish destination updated).'
+          : 'Active Deploy Method set to Via Web Host (Auto-Publish destination updated).'
     );
   };
 
@@ -2917,6 +2971,100 @@ export const App: React.FC = () => {
     await executePublishGithub(nextSettings);
   };
 
+  const handleProbeRelay = async () => {
+    if (!window.studioApi?.probeRelay) return;
+    const url = (publishSettings.relayUrl || '').trim();
+    if (!url) {
+      notify('Enter a Community Relay Hub URL first.');
+      return;
+    }
+    setRelayProbing(true);
+    setRelayProbeInfo(null);
+    try {
+      const info = await window.studioApi.probeRelay(url);
+      setRelayProbeInfo(info);
+      if (info.ok) {
+        notify(`Community Relay ready at ${info.baseUrl || url} (${info.slotCount ?? 0}/${info.maxSlots ?? 0} slots used).`);
+      } else {
+        notify(info.message || 'Community Relay is not available at that URL.');
+      }
+    } finally {
+      setRelayProbing(false);
+    }
+  };
+
+  const handleClaimRelay = async () => {
+    if (!window.studioApi?.claimRelaySlot) return;
+    const relayUrl = (publishSettings.relayUrl || '').trim();
+    const handle = (publishSettings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    if (!relayUrl || !handle) {
+      notify('Enter both a Community Relay URL and your desired handle.');
+      return;
+    }
+    setRelayClaiming(true);
+    try {
+      const res = await window.studioApi.claimRelaySlot({
+        relayUrl,
+        handle,
+        inviteCode: publishSettings.relayInviteCode?.trim() || undefined,
+      });
+      if (res.ok && res.siteUrl) {
+        setSiteUrl(res.siteUrl);
+        setPublishSettings((prev) => ({
+          ...prev,
+          deployMethod: 'relay',
+          relayUrl: relayUrl.replace(/\/+$/, ''),
+          relayHandle: res.handle || handle,
+        }));
+        await refresh();
+        notify(
+          res.alreadyClaimed
+            ? `Re-connected to your existing Community Relay slot: ${res.siteUrl}`
+            : `Claimed Community Relay slot ${res.siteUrl}! Click "Save & Publish to Community Relay" to go live.`
+        );
+      } else {
+        notify(res.message || 'Could not claim Community Relay slot.');
+      }
+    } finally {
+      setRelayClaiming(false);
+    }
+  };
+
+  const executePublishRelay = async (settingsToUse: PublishSettingsState) => {
+    if (!window.studioApi?.publishRelay) return;
+    const includeAgentChanges = await confirmHeldAgentChanges('publish to Community Relay');
+    if (includeAgentChanges === null) return;
+    setRelayDeploying(true);
+    try {
+      const res = await window.studioApi.publishRelay(settingsToUse, { includeAgentChanges });
+      notify(res.message);
+      if (res.success) await refresh();
+    } finally {
+      setRelayDeploying(false);
+    }
+  };
+
+  const handlePublishRelay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!window.studioApi?.publishRelay) return;
+    const nextSettings: PublishSettingsState = { ...publishSettings, deployMethod: 'relay' };
+    setPublishSettings(nextSettings);
+    const prev = publishSettings.lastDeployedTarget;
+    if (prev && prev.method !== 'relay') {
+      setHostSwitchError(null);
+      setPendingHostSwitch({
+        previousMethod: prev.method,
+        previousLabel: prev.label,
+        previousSiteUrl: prev.siteUrl,
+        nextMethod: 'relay',
+        nextLabel: `${(nextSettings.relayUrl || '').trim().replace(/\/+$/, '')}/~${(nextSettings.relayHandle || '').trim().replace(/^~+/, '')}`,
+        nextSiteUrl: bundle?.profile.siteUrl || siteUrl || '',
+      });
+      return;
+    }
+    await executePublishRelay(nextSettings);
+  };
+
   const handleHostSwitchDecision = async (deleteOldFirst: boolean) => {
     if (!pendingHostSwitch || !window.studioApi) return;
     setHostSwitchBusy(true);
@@ -2935,6 +3083,8 @@ export const App: React.FC = () => {
       setPendingHostSwitch(null);
       if (nextMethod === 'github') {
         await executePublishGithub(nextSettings);
+      } else if (nextMethod === 'relay') {
+        await executePublishRelay(nextSettings);
       } else {
         await executePublishRemote(nextSettings);
       }
@@ -6925,6 +7075,169 @@ export const App: React.FC = () => {
                           Delete Stored SFTP / FTP Info
                         </button>
                       )}
+                    </div>
+                  </form>
+
+                  {/* Panel 3: Via Community Relay (Zero-Trust One-Click Static Hosting) */}
+                  <form
+                    onSubmit={handlePublishRelay}
+                    className={`bg-slate-900 rounded-2xl p-6 space-y-4 transition border ${
+                      activeDeployMethod === 'relay'
+                        ? 'border-indigo-500/60 ring-1 ring-indigo-500/30'
+                        : 'border-slate-800 opacity-70'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-bold text-lg flex items-center gap-2">
+                          <UploadCloud className="w-5 h-5 text-emerald-400" />
+                          Via Community Relay
+                          <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                            No GitHub / SFTP
+                          </span>
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          One-click zero-trust static hosting on any Webring Hub running the{' '}
+                          <code>relay</code> extension. Studio signs every file locally with your
+                          Ed25519 key before upload — the relay never sees your private key and you
+                          can migrate to GitHub Pages or your own host anytime.
+                        </p>
+                      </div>
+                      <label
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer select-none transition ${
+                          activeDeployMethod === 'relay'
+                            ? 'bg-indigo-600/20 border-indigo-400 text-indigo-200'
+                            : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="deploy-site-method"
+                          checked={activeDeployMethod === 'relay'}
+                          onChange={() => void handleSelectDeployMethod('relay')}
+                          className="accent-indigo-500"
+                        />
+                        Enable
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">
+                          Community Relay Hub URL
+                        </label>
+                        <input
+                          type="url"
+                          value={publishSettings.relayUrl || ''}
+                          onChange={(e) =>
+                            setPublishSettings((prev) => ({ ...prev, relayUrl: e.target.value }))
+                          }
+                          placeholder="https://hub.example.com"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">
+                          Site Handle (published at <code>/~handle/</code>)
+                        </label>
+                        <input
+                          type="text"
+                          value={publishSettings.relayHandle || ''}
+                          onChange={(e) =>
+                            setPublishSettings((prev) => ({
+                              ...prev,
+                              relayHandle: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                            }))
+                          }
+                          placeholder="alex"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-400 mb-1">
+                          Invite Code (if required by operator)
+                        </label>
+                        <input
+                          type="text"
+                          value={publishSettings.relayInviteCode || ''}
+                          onChange={(e) =>
+                            setPublishSettings((prev) => ({ ...prev, relayInviteCode: e.target.value }))
+                          }
+                          placeholder="Optional invite code…"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={relayProbing || !publishSettings.relayUrl?.trim()}
+                          onClick={() => void handleProbeRelay()}
+                          className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 disabled:opacity-50"
+                        >
+                          {relayProbing ? 'Checking…' : 'Check Relay'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            relayClaiming ||
+                            !publishSettings.relayUrl?.trim() ||
+                            !publishSettings.relayHandle?.trim()
+                          }
+                          onClick={() => void handleClaimRelay()}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white disabled:opacity-50"
+                        >
+                          {relayClaiming ? 'Claiming…' : 'Claim / Connect Slot'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {relayProbeInfo && (
+                      <div
+                        className={`p-3 rounded-xl text-xs border ${
+                          relayProbeInfo.ok
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                        }`}
+                      >
+                        {relayProbeInfo.ok ? (
+                          <span>
+                            Relay online at <code>{relayProbeInfo.baseUrl}</code> · Quota:{' '}
+                            <strong>
+                              {Math.round((relayProbeInfo.maxSlotBytes || 0) / (1024 * 1024))} MB
+                            </strong>{' '}
+                            · Slots: {relayProbeInfo.slotCount ?? 0}/{relayProbeInfo.maxSlots ?? 0} ·{' '}
+                            {relayProbeInfo.requireInviteCode
+                              ? 'Invite code required'
+                              : 'Open signup'}
+                          </span>
+                        ) : (
+                          relayProbeInfo.message
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="submit"
+                        disabled={
+                          activeDeployMethod !== 'relay' ||
+                          relayDeploying ||
+                          !publishSettings.relayUrl?.trim() ||
+                          !publishSettings.relayHandle?.trim()
+                        }
+                        title={
+                          activeDeployMethod !== 'relay'
+                            ? 'Select Enable on Via Community Relay above to deploy here'
+                            : undefined
+                        }
+                        className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow flex items-center gap-2 transition disabled:opacity-50"
+                      >
+                        <UploadCloud className="w-4 h-4" />
+                        {relayDeploying ? 'Publishing to Relay…' : 'Save & Publish to Community Relay'}
+                      </button>
                     </div>
                   </form>
                 </div>

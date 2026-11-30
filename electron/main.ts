@@ -1546,11 +1546,47 @@ function registerIpcHandlers() {
     publishWithSettings('github', settings, options?.includeAgentChanges === true)
   );
 
-  ipcMain.handle('studio:unpublish-old-host', async (_e, method: 'github' | 'remote') => {
+  ipcMain.handle('studio:publish-relay', async (_e, settings, options?: { includeAgentChanges?: boolean }) =>
+    publishWithSettings('relay', settings, options?.includeAgentChanges === true)
+  );
+
+  ipcMain.handle('studio:relay-probe', async (_e, relayUrl: string) =>
+    personaManager.getActiveContext().sitePublisher.probeRelay(String(relayUrl || ''))
+  );
+
+  ipcMain.handle(
+    'studio:relay-claim',
+    async (_e, params: { relayUrl: string; handle: string; inviteCode?: string }) => {
+      const ctx = personaManager.getActiveContext();
+      const relayUrl = String(params?.relayUrl || '').trim().replace(/\/+$/, '');
+      const handle = String(params?.handle || '').trim().toLowerCase().replace(/^~+/, '');
+      const inviteCode = params?.inviteCode ? String(params.inviteCode).trim() : undefined;
+      const result = await ctx.sitePublisher.claimRelaySlot({ relayUrl, handle, inviteCode });
+      if (result.ok && result.siteUrl) {
+        const current = ctx.db.getProfile();
+        ctx.db.updateProfile({
+          siteUrl: result.siteUrl,
+          publishSettings: {
+            ...current.publishSettings,
+            deployMethod: 'relay',
+            relayUrl,
+            relayHandle: result.handle || handle,
+            ...(inviteCode ? { relayInviteCode: inviteCode } : {}),
+          },
+        });
+      }
+      return result;
+    }
+  );
+
+  ipcMain.handle('studio:unpublish-old-host', async (_e, method: 'github' | 'remote' | 'relay') => {
     const ctx = personaManager.getActiveContext();
     const settings = ctx.db.withStoredCredentials(ctx.db.getProfile().publishSettings);
     if (method === 'github') {
       return ctx.sitePublisher.unpublishGitHubPages(settings);
+    }
+    if (method === 'relay') {
+      return ctx.sitePublisher.unpublishRelay(settings);
     }
     return ctx.sitePublisher.unpublishRemoteHost(settings);
   });
