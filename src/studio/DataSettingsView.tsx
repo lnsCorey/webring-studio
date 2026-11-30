@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { HorizontalTabs } from './HorizontalTabs';
+import { IdentityRecoveryApi, IdentityRecoveryTab } from './IdentityRecoveryTab';
 
 export type BackupScheduleMode = 'single' | 'daily' | 'weekly' | 'monthly';
 
@@ -139,7 +140,7 @@ export interface RestoreBackupResultView {
   mediaAudit: MediaAuditView;
 }
 
-export interface DataSettingsApi {
+export interface DataSettingsApi extends IdentityRecoveryApi {
   getDataDashboard: () => Promise<DataDashboardSummaryView>;
   getDatabaseStatus: () => Promise<DatabaseStatusView>;
   getDataSettings: () => Promise<DataSettingsViewModel>;
@@ -186,7 +187,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
   onDatabaseRestored,
   onLimitStatusChange,
 }) => {
-  const [subTab, setSubTab] = useState<'dashboard' | 'database' | 'backup'>('dashboard');
+  const [subTab, setSubTab] = useState<'dashboard' | 'database' | 'backup' | 'recovery'>('dashboard');
   const [dashboard, setDashboard] = useState<DataDashboardSummaryView | null>(null);
   const [dbStatus, setDbStatus] = useState<DatabaseStatusView | null>(null);
   const [settings, setSettings] = useState<DataSettingsViewModel | null>(null);
@@ -403,6 +404,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
       alert: Boolean(dbStatus && dbStatus.limitLevel !== 'ok'),
     },
     { id: 'backup', label: 'Backup', badge: backups.length },
+    { id: 'recovery', label: 'Identity Recovery' },
   ];
 
   return (
@@ -432,7 +434,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
         ariaLabel="Data settings sections"
         tabs={tabs}
         activeId={subTab}
-        onChange={(id) => setSubTab(id as 'dashboard' | 'database' | 'backup')}
+        onChange={(id) => setSubTab(id as 'dashboard' | 'database' | 'backup' | 'recovery')}
       />
 
       {notice && (
@@ -1109,6 +1111,19 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 4: IDENTITY RECOVERY (Portable Encrypted Vault + 12/24-word Seed Phrase) */}
+      {subTab === 'recovery' && (
+        <IdentityRecoveryTab
+          api={api}
+          activePersonaId={activePersonaId}
+          onRecovered={async () => {
+            await onDatabaseRestored();
+            await refreshAll();
+          }}
+          onNotice={(n) => setNotice(n)}
+        />
       )}
     </div>
   );

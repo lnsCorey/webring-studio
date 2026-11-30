@@ -2185,11 +2185,44 @@ export class StudioDatabase {
   }
 
   /**
-   * Generates a fresh Ed25519 signing keypair for this persona, signs a KeyRotationCertificate
-   * with the previous private key endorsing the new public key, seals the new private key in the
-   * OS keychain, and clears published document stamps so the next publish re-signs everything.
+   * Installs an existing Ed25519 keypair (e.g. restored from a Portable Recovery Vault or derived
+   * from a 12/24-word recovery seed phrase), verifies that the public and private keys match,
+   * and seals the private key into this machine's OS keychain.
    */
-  public rotateSigningKeys(): {
+  public installKeyPair(
+    publicKeyPem: string,
+    privateKeyPem: string,
+    options: { clearPublishedStamps?: boolean } = {}
+  ): { publicKeyPem: string; publicKeyFingerprint: string } {
+    const probe = Buffer.from('webring-studio-keypair-verify');
+    const sig = crypto.sign(null, probe, privateKeyPem);
+    const verified = crypto.verify(null, probe, publicKeyPem, sig);
+    if (!verified) {
+      throw new Error('The provided Ed25519 public and private keys do not match.');
+    }
+    const sealed = sealPrivateKey(privateKeyPem, this.keyCipher);
+    const now = new Date().toISOString();
+    this.transaction(() => {
+      this.db
+        .prepare('UPDATE profile SET public_key_pem = ?, private_key_pem = ?, updated_at = ? WHERE id = 1')
+        .run(publicKeyPem, sealed, now);
+      if (options.clearPublishedStamps) {
+        this.db.exec('DELETE FROM published_documents');
+      }
+    });
+    return {
+      publicKeyPem,
+      publicKeyFingerprint: publicKeyFingerprint(publicKeyPem),
+    };
+  }
+
+  /**
+   * Generates a fresh Ed25519 signing keypair (or uses a caller-supplied deterministic pair from
+   * a seed phrase), signs a KeyRotationCertificate with the previous private key endorsing the
+   * new public key, seals the new private key in the OS keychain, and clears published document
+   * stamps so the next publish re-signs everything.
+   */
+  public rotateSigningKeys(customPair?: { publicKeyPem: string; privateKeyPem: string }): {
     publicKeyPem: string;
     publicKeyFingerprint: string;
     rotationCertificate: KeyRotationCertificate;
@@ -2198,7 +2231,7 @@ export class StudioDatabase {
     const profile = this.getProfile();
     const { publicKeyPem: oldPublicKeyPem, privateKeyPem: oldPrivateKeyPem } = this.getKeys();
     const { publicKeyPem: newPublicKeyPem, privateKeyPem: newPrivateKeyPem } =
-      generateIdentityKeyPair();
+      customPair ?? generateIdentityKeyPair();
     const now = new Date().toISOString();
 
     const cert = createKeyRotationCertificate({

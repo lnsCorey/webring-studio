@@ -1705,6 +1705,53 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:data-restore-backup', (_e, filePath: string, personaId?: string) =>
     dataManagement.restoreBackup(String(filePath), personaId ? String(personaId) : undefined)
   );
+  ipcMain.handle('studio:data-pick-vault-export', async () => {
+    const ctx = personaManager.getActiveContext();
+    const slug = (ctx.persona.label || 'persona').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'persona';
+    const stamp = new Date().toISOString().slice(0, 10);
+    const result = await dialog.showSaveDialog({
+      title: 'Export Encrypted Portable Recovery Vault',
+      defaultPath: `${slug}-${stamp}.webring-vault`,
+      filters: [{ name: 'Webring Recovery Vault', extensions: ['webring-vault'] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    return result.filePath;
+  });
+  ipcMain.handle('studio:data-pick-vault-import', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Select Webring Recovery Vault (.webring-vault)',
+      filters: [{ name: 'Webring Recovery Vault', extensions: ['webring-vault'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    return result.filePaths[0];
+  });
+  ipcMain.handle(
+    'studio:data-export-vault',
+    (_e, filePath: string, passphrase: string, options?: { includePublishCredentials?: boolean }) =>
+      dataManagement.exportPortableVault(String(filePath), String(passphrase || ''), options || {})
+  );
+  ipcMain.handle('studio:data-inspect-vault', (_e, filePath: string) =>
+    dataManagement.inspectPortableVaultFile(String(filePath))
+  );
+  ipcMain.handle(
+    'studio:data-restore-vault',
+    (_e, filePath: string, passphrase: string, personaId?: string) =>
+      dataManagement.restorePortableVault(
+        String(filePath),
+        String(passphrase || ''),
+        personaId ? String(personaId) : undefined
+      )
+  );
+  ipcMain.handle('studio:data-seed-rotate', (_e, wordCount?: 12 | 24) =>
+    dataManagement.rotateKeyToSeedPhrase(wordCount === 24 ? 24 : 12)
+  );
+  ipcMain.handle('studio:data-seed-preview', (_e, phrase: string) =>
+    dataManagement.previewSeedPhraseKey(String(phrase || ''))
+  );
+  ipcMain.handle('studio:data-seed-restore', (_e, phrase: string) =>
+    dataManagement.restoreKeyFromSeedPhrase(String(phrase || ''))
+  );
   ipcMain.handle('studio:data-compact-db', () => dataManagement.compactActiveDatabase());
   ipcMain.handle('studio:data-check-integrity', () => dataManagement.checkActiveDatabaseIntegrity());
   ipcMain.handle('studio:data-clean-unused-media', () => dataManagement.cleanUnusedMedia());
