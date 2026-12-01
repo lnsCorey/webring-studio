@@ -8,6 +8,7 @@ import { ItemEdit, ItemEditor } from './ItemEditor';
 import { StudioViewMode, ViewModeToggle, loadViewMode, saveViewMode } from './ViewModeToggle';
 import { ItemFilterType, filterAndSortItems } from './studioFilters';
 import { PostExtrasDraft, PostExtrasFields, formatEventWhen, formatVouchSummary } from './PostExtras';
+import type { FederatedReplyView, FederatedSyndicationView } from './FederationSettingsView';
 
 export interface PostsLibraryViewProps {
   items: SharedItem[];
@@ -49,6 +50,14 @@ export interface PostsLibraryViewProps {
   engageHubName?: string;
   setEngageHubName?: (v: string) => void;
   joinedHubNames?: string[];
+  blueskyConnected?: boolean;
+  blueskyHandle?: string;
+  crossPostBluesky?: boolean;
+  setCrossPostBluesky?: (v: boolean) => void;
+  syndications?: FederatedSyndicationView[];
+  federatedReplies?: FederatedReplyView[];
+  onCrossPostToBluesky?: (itemId: string) => Promise<void>;
+  onOpenExternal?: (url: string) => void;
 }
 
 const TYPE_META: Record<SharedItemType, { label: string; badgeClass: string }> = {
@@ -112,7 +121,31 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
     handleDeleteItem,
     mediaSrc,
     onPickEditImage,
+    blueskyConnected,
+    blueskyHandle,
+    crossPostBluesky,
+    setCrossPostBluesky,
+    syndications = [],
+    federatedReplies = [],
+    onCrossPostToBluesky,
+    onOpenExternal,
   } = props;
+
+  const [crossPostingId, setCrossPostingId] = useState<string | null>(null);
+  const syndicationByItem = useMemo(() => {
+    const map = new Map<string, FederatedSyndicationView>();
+    for (const s of syndications) {
+      if (s.network === 'bluesky' && s.externalUri) map.set(s.itemId, s);
+    }
+    return map;
+  }, [syndications]);
+  const replyCountByItem = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of federatedReplies) {
+      map.set(r.itemId, (map.get(r.itemId) || 0) + 1);
+    }
+    return map;
+  }, [federatedReplies]);
 
   const [filterType, setFilterType] = useState<ItemFilterType>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -332,8 +365,47 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     <p className="text-xs text-slate-400 line-clamp-3 whitespace-pre-line">{item.commentary}</p>
                   )}
                 </button>
-                <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="truncate">{commentCount > 0 ? `💬 ${commentCount} · ` : ''}{item.category}</span>
+                <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{commentCount > 0 ? `💬 ${commentCount} · ` : ''}{item.category}</span>
+                    {(() => {
+                      const syn = syndicationByItem.get(item.id);
+                      const repCount = replyCountByItem.get(item.id) || 0;
+                      if (syn?.webUrl) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onOpenExternal?.(syn.webUrl)}
+                            className="px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-semibold shrink-0 hover:bg-sky-500/25"
+                            title="View cross-posted item on Bluesky"
+                          >
+                            🦋{repCount > 0 ? ` ${repCount}` : ' ↗'}
+                          </button>
+                        );
+                      }
+                      if (blueskyConnected && onCrossPostToBluesky) {
+                        return (
+                          <button
+                            type="button"
+                            disabled={crossPostingId === item.id}
+                            onClick={async () => {
+                              setCrossPostingId(item.id);
+                              try {
+                                await onCrossPostToBluesky(item.id);
+                              } finally {
+                                setCrossPostingId(null);
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded-full bg-slate-800 hover:bg-sky-600/30 border border-slate-700 text-slate-300 hover:text-sky-200 text-[10px] font-semibold shrink-0 disabled:opacity-50"
+                            title="Cross-post to Bluesky"
+                          >
+                            {crossPostingId === item.id ? '🦋…' : '🦋 +'}
+                          </button>
+                        );
+                      }
+                      return null;
+                    })()}
+                  </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
@@ -773,6 +845,25 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     </div>
                   </div>
                 </>
+              )}
+
+              {blueskyConnected && setCrossPostBluesky && (
+                <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-1.5">
+                  <label className="flex items-center justify-between gap-2 text-xs text-sky-100 cursor-pointer">
+                    <span className="flex items-center gap-2 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(crossPostBluesky)}
+                        onChange={(e) => setCrossPostBluesky(e.target.checked)}
+                        className="accent-sky-500"
+                      />
+                      🦋 Also share to Bluesky {blueskyHandle ? `(@${blueskyHandle})` : ''}
+                    </span>
+                    <span className="text-[10px] text-sky-300/80">
+                      Direct XRPC · auto-trimmed to 300 chars + canonical link
+                    </span>
+                  </label>
+                </div>
               )}
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">

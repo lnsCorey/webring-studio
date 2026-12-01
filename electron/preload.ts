@@ -256,6 +256,25 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:recovery-cosign', requestObj),
   applySocialRecoveryCertificate: (certObj: unknown) =>
     ipcRenderer.invoke('studio:recovery-apply-cert', certObj),
+  // Phase E1: Client-Side Bluesky (ATProto) Federation
+  getBlueskyFederationState: () => ipcRenderer.invoke('studio:fed-bluesky-get'),
+  saveBlueskyFederationSettings: (patch: unknown, options?: { allowPlaintext?: boolean }) =>
+    ipcRenderer.invoke('studio:fed-bluesky-save', patch, options),
+  clearBlueskyFederationSettings: () => ipcRenderer.invoke('studio:fed-bluesky-clear'),
+  testBlueskyConnection: (override?: { handle?: string; pdsUrl?: string; appPassword?: string }) =>
+    ipcRenderer.invoke('studio:fed-bluesky-test', override),
+  crossPostItemToBluesky: (itemId: string) =>
+    ipcRenderer.invoke('studio:fed-bluesky-crosspost', itemId),
+  pullBlueskyReplies: (itemId?: string) =>
+    ipcRenderer.invoke('studio:fed-bluesky-pull-replies', itemId),
+  replyToBlueskyPost: (params: {
+    itemId: string;
+    text: string;
+    rootUri: string;
+    rootCid: string;
+    parentUri: string;
+    parentCid: string;
+  }) => ipcRenderer.invoke('studio:fed-bluesky-reply', params),
   compactDatabase: () => ipcRenderer.invoke('studio:data-compact-db'),
   checkDatabaseIntegrity: () => ipcRenderer.invoke('studio:data-check-integrity'),
   cleanUnusedMedia: () => ipcRenderer.invoke('studio:data-clean-unused-media'),

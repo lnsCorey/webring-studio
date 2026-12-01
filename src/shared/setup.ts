@@ -14,13 +14,19 @@ export interface SetupStep {
   detail: string;
 }
 
+export type SetupDeployMethod = 'relay' | 'github' | 'remote';
+
 export interface SetupStatus {
   steps: SetupStep[];
   /** The first step that isn't done, or null when everything is */
   nextStep: SetupStepId | null;
   complete: boolean;
   dismissed: boolean;
+  deployMethod?: SetupDeployMethod;
   githubLogin?: string;
+  relayUrl?: string;
+  relayHandle?: string;
+  remoteHost?: string;
   siteUrl: string;
   did: string;
 }
