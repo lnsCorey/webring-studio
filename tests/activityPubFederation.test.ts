@@ -182,4 +182,30 @@ describe('Phase E2: Client-Side ActivityPub / Fediverse Federation', () => {
     expect(delivered.status).toBe(202);
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it('unregisters a Hub passive mailbox with an Ed25519-signed request', async () => {
+    const ed = crypto.generateKeyPairSync('ed25519');
+    const privateKeyPem = ed.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const publicKeyPem = ed.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const bridge = new ActivityPubBridge();
+
+    let capturedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      expect(url).toBe('https://hub.example.com/api/ext/ap-mailbox/v1/unregister');
+      capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ok: true, unregistered: true, handle: 'alex' }), { status: 200 });
+    });
+
+    const res = await bridge.unregisterMailbox({
+      mailboxHubUrl: 'https://hub.example.com/',
+      handle: 'Alex',
+      ed25519PrivateKeyPem: privateKeyPem,
+      ed25519PublicKeyPem: publicKeyPem,
+    });
+    expect(res.ok).toBe(true);
+    expect(capturedBody?.handle).toBe('alex');
+    expect(capturedBody?.action).toBe('unregister');
+    expect(typeof capturedBody?.signature).toBe('string');
+  });
 });

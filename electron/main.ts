@@ -2055,9 +2055,28 @@ function registerIpcHandlers() {
     return ctx.db.saveActivityPubFederationSettings(patch || {});
   });
 
-  ipcMain.handle('studio:fed-ap-clear', () => {
-    personaManager.getActiveContext().db.clearActivityPubFederationSettings();
-    return { ok: true };
+  ipcMain.handle('studio:fed-ap-clear', async () => {
+    const ctx = personaManager.getActiveContext();
+    const ap = ctx.db.getActivityPubFederationSettings({ includeSecret: false });
+    let mailboxReleased = false;
+    if (ap.mailboxHubUrl && ap.handle) {
+      try {
+        const { publicKeyPem, privateKeyPem } = ctx.db.getKeys();
+        const keyRotations = ctx.db.getKeyRotations();
+        const res = await apBridge.unregisterMailbox({
+          mailboxHubUrl: ap.mailboxHubUrl,
+          handle: ap.handle,
+          ed25519PrivateKeyPem: privateKeyPem,
+          ed25519PublicKeyPem: publicKeyPem,
+          keyRotations,
+        });
+        mailboxReleased = res.ok;
+      } catch {
+        // Best-effort: still clear local settings if offline or Hub is unreachable
+      }
+    }
+    ctx.db.clearActivityPubFederationSettings();
+    return { ok: true, mailboxReleased };
   });
 
   ipcMain.handle(
