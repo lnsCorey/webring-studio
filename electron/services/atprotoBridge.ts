@@ -402,4 +402,45 @@ export class AtprotoBridge {
       };
     }
   }
+
+  /**
+   * Deletes a previously cross-posted Bluesky record (`at://<repo>/<collection>/<rkey>`) via
+   * `com.atproto.repo.deleteRecord`.
+   */
+  public async deletePost(
+    creds: BlueskyCredentials,
+    atUri: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const match = /^at:\/\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(atUri.trim());
+    if (!match) {
+      return { ok: false, error: 'Invalid Bluesky AT URI.' };
+    }
+    const [, repo, collection, rkey] = match;
+    try {
+      const session = await this.createSession(creds);
+      const res = await fetch(`${session.pdsUrl}/xrpc/com.atproto.repo.deleteRecord`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessJwt}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'webring-studio',
+        },
+        body: JSON.stringify({ repo: repo || session.did, collection, rkey }),
+      });
+      if (res.ok || res.status === 404) {
+        return { ok: true };
+      }
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return {
+        ok: false,
+        error: String(data.message || data.error || `Bluesky deleteRecord failed (HTTP ${res.status}).`),
+      };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 }

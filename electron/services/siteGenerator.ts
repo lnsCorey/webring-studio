@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { StudioDatabase } from '../db/database';
+import { buildActivityPubActor, buildWebFingerDocument } from './activityPubBridge';
 import { MediaLibrary } from './mediaLibrary';
 import { makeFaviconImages } from './imagePipeline';
 import { markdownToPlainText, renderMarkdown } from '../../src/shared/markdown';
@@ -144,6 +145,34 @@ export class StaticSiteGenerator {
     writeJson('api/profile.json', bundle.profile);
     writeJson('api/albums.json', bundle.albums);
     writeJson('api/items.json', bundle.items);
+
+    // Phase E2: Emit static ActivityPub Actor & WebFinger metadata when ActivityPub is enabled
+    const apSettings = this.db.getActivityPubFederationSettings({ includeSecret: false });
+    if (apSettings.enabled && apSettings.rsaPublicKeyPem && apSettings.inboxUrl && bundle.profile.siteUrl) {
+      writeJson(
+        'api/actor.json',
+        buildActivityPubActor({
+          siteUrl: bundle.profile.siteUrl,
+          handle: apSettings.handle || bundle.profile.handle || 'member',
+          displayName: bundle.profile.displayName,
+          bio: bundle.profile.bio,
+          avatarUrl: bundle.profile.avatarUrl,
+          rsaPublicKeyPem: apSettings.rsaPublicKeyPem,
+          inboxUrl: apSettings.inboxUrl,
+        })
+      );
+      try {
+        writeJson(
+          'api/webfinger.json',
+          buildWebFingerDocument({
+            siteUrl: bundle.profile.siteUrl,
+            handle: apSettings.handle || bundle.profile.handle || 'member',
+          })
+        );
+      } catch {
+        // Ignore invalid/placeholder siteUrl during initial preview
+      }
+    }
     // Older items, by month (items.json lists them in `archive`); stale months are dropped locally
     const archiveDir = path.join(outputDir, 'api', 'archive');
     if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });

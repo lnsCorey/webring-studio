@@ -440,6 +440,26 @@ export interface BlueskyFederationSettings {
   appPassword?: string;
 }
 
+export interface ActivityPubFederationSettings {
+  enabled: boolean;
+  handle: string;
+  mailboxHubUrl: string;
+  inboxUrl: string;
+  defaultCrossPost: boolean;
+  rsaPublicKeyPem: string;
+  hasRsaPrivateKey: boolean;
+  /** Only populated inside the main process when `includeSecret: true` is passed. */
+  rsaPrivateKeyPem?: string;
+}
+
+export interface ActivityPubFollowerRecord {
+  actorId: string;
+  inboxUrl: string;
+  handle: string;
+  displayName: string;
+  followedAt: string;
+}
+
 export interface FederatedSyndicationRecord {
   itemId: string;
   network: 'bluesky' | 'activitypub';
@@ -1291,6 +1311,15 @@ export class StudioDatabase {
         fetched_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_federated_replies_item ON federated_replies(item_id, created_at);
+
+      -- Phase E2: Local-only ActivityPub / Fediverse followers
+      CREATE TABLE IF NOT EXISTS ap_followers (
+        actor_id TEXT PRIMARY KEY,
+        inbox_url TEXT NOT NULL,
+        handle TEXT NOT NULL DEFAULT '',
+        display_name TEXT NOT NULL DEFAULT '',
+        followed_at TEXT NOT NULL
+      );
 
       -- When each of our published documents last changed, so republishing unchanged content
       -- gives byte-identical files (stable ETags for friends, nothing to re-upload)
@@ -6106,6 +6135,13 @@ export class StudioDatabase {
     this.db.prepare("DELETE FROM local_settings WHERE key = 'blueskyFederationJson'").run();
   }
 
+  public deleteFederatedDataForItem(itemId: string): void {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM federated_syndications WHERE item_id = ?').run(itemId);
+      this.db.prepare('DELETE FROM federated_replies WHERE item_id = ?').run(itemId);
+    });
+  }
+
   public recordFederatedSyndication(record: FederatedSyndicationRecord): void {
     this.db
       .prepare(
@@ -6208,6 +6244,190 @@ export class StudioDatabase {
       webUrl: String(r.web_url || ''),
       createdAt: String(r.created_at || ''),
       fetchedAt: String(r.fetched_at || ''),
+    }));
+  }
+
+  // ── Phase E2: Client-Side ActivityPub / Fediverse Federation ─────────────────────────────
+
+  public getActivityPubFederationSettings(
+    options: { includeSecret?: boolean } = {}
+  ): ActivityPubFederationSettings {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'activityPubFederationJson'")
+      .get() as { value: string } | undefined;
+    const defaults: ActivityPubFederationSettings = {
+      enabled: false,
+      handle: '',
+      mailboxHubUrl: '',
+      inboxUrl: '',
+      defaultCrossPost: false,
+      rsaPublicKeyPem: '',
+      hasRsaPrivateKey: false,
+    };
+    if (!row?.value) return defaults;
+    try {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      const rawSealed = typeof parsed.rsaPrivateKeyPem === 'string' ? parsed.rsaPrivateKeyPem : '';
+      let unsealed = '';
+      if (rawSealed) {
+        try {
+          unsealed = openSecret(rawSealed, this.keyCipher).trim();
+        } catch {
+          unsealed = '';
+        }
+      }
+      return {
+        enabled: Boolean(parsed.enabled),
+        handle: typeof parsed.handle === 'string' ? parsed.handle : '',
+        mailboxHubUrl: typeof parsed.mailboxHubUrl === 'string' ? parsed.mailboxHubUrl : '',
+        inboxUrl: typeof parsed.inboxUrl === 'string' ? parsed.inboxUrl : '',
+        defaultCrossPost: Boolean(parsed.defaultCrossPost),
+        rsaPublicKeyPem: typeof parsed.rsaPublicKeyPem === 'string' ? parsed.rsaPublicKeyPem : '',
+        hasRsaPrivateKey: Boolean(rawSealed),
+        ...(options.includeSecret ? { rsaPrivateKeyPem: unsealed } : {}),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveActivityPubFederationSettings(
+    patch: Partial<{
+      enabled: boolean;
+      handle: string;
+      mailboxHubUrl: string;
+      inboxUrl: string;
+      defaultCrossPost: boolean;
+      rsaPublicKeyPem: string;
+      rsaPrivateKeyPem: string;
+    }>,
+    options: { allowPlaintext?: boolean } = {}
+  ): ActivityPubFederationSettings {
+    const existingRow = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'activityPubFederationJson'")
+      .get() as { value: string } | undefined;
+    let existingRaw: Record<string, unknown> = {};
+    if (existingRow?.value) {
+      try {
+        existingRaw = JSON.parse(existingRow.value) as Record<string, unknown>;
+      } catch {
+        existingRaw = {};
+      }
+    }
+
+    let nextPub =
+      patch.rsaPublicKeyPem !== undefined
+        ? patch.rsaPublicKeyPem.trim()
+        : typeof existingRaw.rsaPublicKeyPem === 'string'
+          ? existingRaw.rsaPublicKeyPem
+          : '';
+    let nextSealedPriv =
+      typeof existingRaw.rsaPrivateKeyPem === 'string' ? existingRaw.rsaPrivateKeyPem : '';
+
+    if (patch.rsaPrivateKeyPem !== undefined) {
+      const incoming = patch.rsaPrivateKeyPem.trim();
+      if (incoming) {
+        this.assertSecretCanBeStored(incoming, options);
+        nextSealedPriv = sealSecret(incoming, this.keyCipher);
+      } else {
+        nextSealedPriv = '';
+      }
+    }
+
+    const nextEnabled =
+      patch.enabled !== undefined ? Boolean(patch.enabled) : Boolean(existingRaw.enabled);
+
+    // Auto-generate RSA-2048 HTTP-Signature keypair on first enable
+    if (nextEnabled && (!nextPub || !nextSealedPriv)) {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      });
+      nextPub = publicKey;
+      nextSealedPriv = sealSecret(privateKey, this.keyCipher);
+    }
+
+    const nextHandle =
+      patch.handle !== undefined
+        ? patch.handle.trim().toLowerCase().replace(/[^a-z0-9-]/g, '')
+        : typeof existingRaw.handle === 'string'
+          ? existingRaw.handle
+          : '';
+    const nextHub =
+      patch.mailboxHubUrl !== undefined
+        ? patch.mailboxHubUrl.trim().replace(/\/+$/, '')
+        : typeof existingRaw.mailboxHubUrl === 'string'
+          ? existingRaw.mailboxHubUrl
+          : '';
+    const nextInbox =
+      patch.inboxUrl !== undefined
+        ? patch.inboxUrl.trim()
+        : typeof existingRaw.inboxUrl === 'string'
+          ? existingRaw.inboxUrl
+          : nextHub && nextHandle
+            ? `${nextHub}/api/ext/ap-mailbox/v1/inbox/${nextHandle}`
+            : '';
+
+    const stored = {
+      enabled: nextEnabled,
+      handle: nextHandle,
+      mailboxHubUrl: nextHub,
+      inboxUrl: nextInbox,
+      defaultCrossPost:
+        patch.defaultCrossPost !== undefined
+          ? Boolean(patch.defaultCrossPost)
+          : Boolean(existingRaw.defaultCrossPost),
+      rsaPublicKeyPem: nextPub,
+      rsaPrivateKeyPem: nextSealedPriv,
+    };
+
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('activityPubFederationJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(stored));
+
+    return this.getActivityPubFederationSettings({ includeSecret: false });
+  }
+
+  public clearActivityPubFederationSettings(): void {
+    this.db.prepare("DELETE FROM local_settings WHERE key = 'activityPubFederationJson'").run();
+  }
+
+  public upsertApFollower(follower: ActivityPubFollowerRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO ap_followers (actor_id, inbox_url, handle, display_name, followed_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(actor_id) DO UPDATE SET
+           inbox_url = excluded.inbox_url,
+           handle = excluded.handle,
+           display_name = excluded.display_name`
+      )
+      .run(
+        follower.actorId,
+        follower.inboxUrl,
+        follower.handle,
+        follower.displayName,
+        follower.followedAt || new Date().toISOString()
+      );
+  }
+
+  public removeApFollower(actorId: string): void {
+    this.db.prepare('DELETE FROM ap_followers WHERE actor_id = ?').run(actorId);
+  }
+
+  public getApFollowers(): ActivityPubFollowerRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM ap_followers ORDER BY followed_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      actorId: String(r.actor_id),
+      inboxUrl: String(r.inbox_url),
+      handle: String(r.handle || ''),
+      displayName: String(r.display_name || ''),
+      followedAt: String(r.followed_at || ''),
     }));
   }
 

@@ -31,7 +31,8 @@ contextBridge.exposeInMainWorld('studioApi', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   deletePhoto: (photoId: string) => ipcRenderer.invoke('studio:delete-photo', photoId),
   createItem: (input: unknown) => ipcRenderer.invoke('studio:create-item', input),
-  deleteItem: (itemId: string) => ipcRenderer.invoke('studio:delete-item', itemId),
+  deleteItem: (itemId: string, options?: { deleteRemote?: boolean }) =>
+    ipcRenderer.invoke('studio:delete-item', itemId, options),
   savePost: (canonicalUrl: string) => ipcRenderer.invoke('studio:save-post', canonicalUrl),
   getFeedAlbumPhotos: (albumUrl: string) => ipcRenderer.invoke('studio:get-feed-album-photos', albumUrl),
   markFeedAlbumSeen: (albumUrl: string) => ipcRenderer.invoke('studio:mark-feed-album-seen', albumUrl),
@@ -275,6 +276,16 @@ contextBridge.exposeInMainWorld('studioApi', {
     parentUri: string;
     parentCid: string;
   }) => ipcRenderer.invoke('studio:fed-bluesky-reply', params),
+  // Phase E2: Client-Side ActivityPub / Fediverse Federation
+  getActivityPubState: () => ipcRenderer.invoke('studio:fed-ap-get'),
+  saveActivityPubSettings: (patch: unknown) => ipcRenderer.invoke('studio:fed-ap-save', patch),
+  clearActivityPubSettings: () => ipcRenderer.invoke('studio:fed-ap-clear'),
+  registerActivityPubMailbox: (params: { mailboxHubUrl: string; handle: string }) =>
+    ipcRenderer.invoke('studio:fed-ap-register-mailbox', params),
+  pullActivityPubMailbox: () => ipcRenderer.invoke('studio:fed-ap-pull-mailbox'),
+  crossPostItemToActivityPub: (itemId: string) => ipcRenderer.invoke('studio:fed-ap-crosspost', itemId),
+  replyToActivityPubNote: (params: { itemId: string; text: string; inReplyTo: string; targetInboxUrl?: string }) =>
+    ipcRenderer.invoke('studio:fed-ap-reply', params),
   compactDatabase: () => ipcRenderer.invoke('studio:data-compact-db'),
   checkDatabaseIntegrity: () => ipcRenderer.invoke('studio:data-check-integrity'),
   cleanUnusedMedia: () => ipcRenderer.invoke('studio:data-clean-unused-media'),

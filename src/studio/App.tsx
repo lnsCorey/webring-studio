@@ -28,6 +28,8 @@ import { HorizontalTabs } from './HorizontalTabs';
 import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
 import { AdvancedSettingsView, AutoPublishTriggersView } from './AdvancedSettingsView';
 import {
+  ActivityPubFollowerView,
+  ActivityPubSettingsView,
   BlueskySettingsView,
   FederatedReplyView,
   FederatedSyndicationView,
@@ -614,7 +616,10 @@ declare global {
       getPathForFile: (file: File) => string;
       deletePhoto: (photoId: string) => Promise<unknown>;
       createItem: (input: unknown) => Promise<unknown>;
-      deleteItem: (itemId: string) => Promise<unknown>;
+      deleteItem: (
+        itemId: string,
+        options?: { deleteRemote?: boolean }
+      ) => Promise<{ ok?: boolean; deleted?: boolean; remoteResults?: Array<{ network: string; ok: boolean; error?: string }> }>;
       updateItem: (itemId: string, updates: ItemEdit) => Promise<SharedItem>;
       savePost: (canonicalUrl: string) => Promise<SavedPostView>;
       unsavePost: (savedId: string) => Promise<unknown>;
@@ -805,6 +810,37 @@ declare global {
         parentUri: string;
         parentCid: string;
       }) => Promise<{ ok: boolean; uri?: string; cid?: string; webUrl?: string; error?: string }>;
+      getActivityPubState?: () => Promise<{
+        settings: ActivityPubSettingsView;
+        followers: ActivityPubFollowerView[];
+      }>;
+      saveActivityPubSettings?: (patch: unknown) => Promise<ActivityPubSettingsView>;
+      clearActivityPubSettings?: () => Promise<{ ok: boolean }>;
+      registerActivityPubMailbox?: (params: { mailboxHubUrl: string; handle: string }) => Promise<{
+        ok: boolean;
+        handle?: string;
+        inboxUrl?: string;
+        message: string;
+      }>;
+      pullActivityPubMailbox?: () => Promise<{
+        ok: boolean;
+        processed: number;
+        newFollowers: number;
+        newReplies: number;
+        error?: string;
+      }>;
+      crossPostItemToActivityPub?: (itemId: string) => Promise<{
+        ok: boolean;
+        delivered: number;
+        followerCount?: number;
+        error?: string;
+      }>;
+      replyToActivityPubNote?: (params: {
+        itemId: string;
+        text: string;
+        inReplyTo: string;
+        targetInboxUrl?: string;
+      }) => Promise<{ ok: boolean; delivered?: number; error?: string }>;
       getSetupStatus?: SetupApi['getSetupStatus'];
       githubLoginAvailable?: SetupApi['githubLoginAvailable'];
       githubLoginStart?: SetupApi['githubLoginStart'];
@@ -1245,17 +1281,40 @@ export const App: React.FC = () => {
   const [federatedSyndications, setFederatedSyndications] = useState<FederatedSyndicationView[]>([]);
   const [federatedReplies, setFederatedReplies] = useState<FederatedReplyView[]>([]);
   const [crossPostBluesky, setCrossPostBluesky] = useState(false);
+  // Phase E2: ActivityPub / Fediverse state
+  const [apSettings, setApSettings] = useState<ActivityPubSettingsView>({
+    enabled: false,
+    handle: '',
+    mailboxHubUrl: '',
+    inboxUrl: '',
+    defaultCrossPost: false,
+    rsaPublicKeyPem: '',
+    hasRsaPrivateKey: false,
+  });
+  const [apFollowers, setApFollowers] = useState<ActivityPubFollowerView[]>([]);
+  const [crossPostAp, setCrossPostAp] = useState(false);
 
   const reloadBlueskyState = async () => {
-    if (!window.studioApi?.getBlueskyFederationState) return;
-    try {
-      const state = await window.studioApi.getBlueskyFederationState();
-      setBlueskySettings(state.settings);
-      setFederatedSyndications(state.syndications || []);
-      setFederatedReplies(state.replies || []);
-      setCrossPostBluesky(Boolean(state.settings.enabled && state.settings.hasAppPassword && state.settings.defaultCrossPost));
-    } catch {
-      // ignore on older preload
+    if (window.studioApi?.getBlueskyFederationState) {
+      try {
+        const state = await window.studioApi.getBlueskyFederationState();
+        setBlueskySettings(state.settings);
+        setFederatedSyndications(state.syndications || []);
+        setFederatedReplies(state.replies || []);
+        setCrossPostBluesky(Boolean(state.settings.enabled && state.settings.hasAppPassword && state.settings.defaultCrossPost));
+      } catch {
+        // ignore on older preload
+      }
+    }
+    if (window.studioApi?.getActivityPubState) {
+      try {
+        const apState = await window.studioApi.getActivityPubState();
+        setApSettings(apState.settings);
+        setApFollowers(apState.followers || []);
+        setCrossPostAp(Boolean(apState.settings.enabled && apState.settings.hasRsaPrivateKey && apState.settings.defaultCrossPost));
+      } catch {
+        // ignore on older preload
+      }
     }
   };
   const [hostSwitchBusy, setHostSwitchBusy] = useState(false);
@@ -2126,9 +2185,30 @@ export const App: React.FC = () => {
     if (!window.studioApi) return;
     const what = item.type === 'post' ? 'Wall Post' : item.type;
     if (!window.confirm(`Delete this ${what} ("${item.title}")? It's removed from your site at the next publish.`)) return;
-    await window.studioApi.deleteItem(item.id);
+
+    const itemSyndications = federatedSyndications.filter((s) => s.itemId === item.id && Boolean(s.externalUri));
+    let deleteRemote = false;
+    if (itemSyndications.length > 0) {
+      const networks = itemSyndications
+        .map((s) => (s.network === 'activitypub' ? '🐘 Fediverse' : '🦋 Bluesky'))
+        .join(' and ');
+      deleteRemote = window.confirm(
+        `This post was also shared to ${networks}.\n\nClick OK to also delete the remote copy on ${networks}, or Cancel to delete it only from Webring Studio.`
+      );
+    }
+
+    const res = await window.studioApi.deleteItem(item.id, { deleteRemote });
     if (editingItemId === item.id) setEditingItemId(null);
     await refreshStudioData();
+    if (deleteRemote && res && Array.isArray(res.remoteResults) && res.remoteResults.length > 0) {
+      const summary = res.remoteResults
+        .map((r) => {
+          const label = r.network === 'activitypub' ? '🐘 Fediverse' : '🦋 Bluesky';
+          return r.ok ? `removed from ${label}` : `${label} delete failed (${r.error || 'unknown error'})`;
+        })
+        .join(', ');
+      notify(`Deleted locally (${summary}).`);
+    }
   };
 
   const handleCreateItem = async (e: React.FormEvent) => {
@@ -2189,6 +2269,19 @@ export const App: React.FC = () => {
       blueskyNote = bskyRes.ok
         ? ' Also shared to 🦋 Bluesky!'
         : ` (Bluesky cross-post failed: ${bskyRes.error || 'unknown error'})`;
+      void reloadBlueskyState();
+    }
+    if (
+      crossPostAp &&
+      apSettings.enabled &&
+      apSettings.hasRsaPrivateKey &&
+      createdItem?.id &&
+      window.studioApi.crossPostItemToActivityPub
+    ) {
+      const apRes = await window.studioApi.crossPostItemToActivityPub(createdItem.id);
+      blueskyNote += apRes.ok
+        ? ` Delivered to 🐘 Fediverse (${apRes.delivered} inbox${apRes.delivered === 1 ? '' : 'es'})!`
+        : ` (Fediverse delivery failed: ${apRes.error || 'unknown error'})`;
       void reloadBlueskyState();
     }
     const createdKind = itemType === 'post' && postFields.event ? 'Event' : itemType === 'post' && postFields.listing ? (postFields.listing.kind === 'ask' ? 'Ask' : 'Offer') : itemType === 'post' && postFields.vouch ? 'Vouch' : null;
@@ -4220,6 +4313,11 @@ export const App: React.FC = () => {
               blueskyHandle={blueskySettings.handle}
               crossPostBluesky={crossPostBluesky}
               setCrossPostBluesky={setCrossPostBluesky}
+              apConnected={Boolean(apSettings.enabled && apSettings.hasRsaPrivateKey)}
+              apHandle={apSettings.handle}
+              apFollowerCount={apFollowers.length}
+              crossPostAp={crossPostAp}
+              setCrossPostAp={setCrossPostAp}
               syndications={federatedSyndications}
               federatedReplies={federatedReplies}
               onCrossPostToBluesky={async (itemId) => {
@@ -4229,6 +4327,16 @@ export const App: React.FC = () => {
                   res.ok
                     ? `Cross-posted to 🦋 Bluesky (${res.webUrl || 'live'})!`
                     : `Bluesky cross-post failed: ${res.error || 'unknown error'}`
+                );
+                await reloadBlueskyState();
+              }}
+              onCrossPostToActivityPub={async (itemId) => {
+                if (!window.studioApi?.crossPostItemToActivityPub) return;
+                const res = await window.studioApi.crossPostItemToActivityPub(itemId);
+                notify(
+                  res.ok
+                    ? `Delivered to 🐘 Fediverse (${res.delivered}/${res.followerCount ?? 0} follower inboxes)!`
+                    : `Fediverse delivery failed: ${res.error || 'unknown error'}`
                 );
                 await reloadBlueskyState();
               }}
@@ -6731,7 +6839,7 @@ export const App: React.FC = () => {
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
                 <h3 className="font-bold text-lg flex items-center gap-2">
                   <FolderOutput className="w-5 h-5 text-emerald-400" />
-                  1. Local Folder Export (Static HTML + JSON Bundle)
+                  Local Folder Export (Static HTML + JSON Bundle)
                 </h3>
                 <p className="text-xs text-slate-400">
                   Generates <code>index.html</code>, <code>/.well-known/did.json</code>,{' '}
@@ -7386,7 +7494,7 @@ export const App: React.FC = () => {
                   <div>
                     <h3 className="font-bold text-lg flex items-center gap-2">
                       <MessageSquare className="w-5 h-5 text-purple-400" />
-                      4. Real-Time Public Comment Threads (Optional — Giscus / Utterances)
+                      Real-Time Public Comment Threads (Optional — Giscus / Utterances)
                     </h3>
                     <p className="text-xs text-slate-400 mt-1">
                       In addition to zero-setup pull-federated ring comments, you can optionally
@@ -7519,7 +7627,7 @@ export const App: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
-                        Optional Add-On 1
+                        Optional Add-On
                       </span>
                       {bundle.profile.analyticsAddon?.enabled && (
                         <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
@@ -7528,7 +7636,7 @@ export const App: React.FC = () => {
                       )}
                     </div>
                     <h3 className="font-bold text-lg mt-1">
-                      5. Google Analytics (GA4) Profile Add-On
+                      Google Analytics (GA4) Profile Add-On
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
                       Optionally inject Google Analytics 4 (<code>gtag.js</code>) into your exported{' '}
@@ -7661,7 +7769,7 @@ export const App: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                        Optional Add-On 2
+                        Optional Add-On
                       </span>
                       {bundle.profile.adsAddon?.enabled && (
                         <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
@@ -7670,7 +7778,7 @@ export const App: React.FC = () => {
                       )}
                     </div>
                     <h3 className="font-bold text-lg mt-1">
-                      6. Google AdSense / Ads Monetization Add-On
+                      Google AdSense / Ads Monetization Add-On
                     </h3>
                     <p className="text-xs text-slate-400 mt-0.5">
                       Offset your hosting costs by enabling Google AdSense on your static profile
@@ -8396,10 +8504,12 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* TAB 13: SETTINGS -> FEDERATION (Phase E1: Bluesky Direct) */}
+          {/* TAB 13: SETTINGS -> FEDERATION (Phase E1 Bluesky + Phase E2 ActivityPub) */}
           {activeTab === 'federation' && window.studioApi && (
             <FederationSettingsView
               settings={blueskySettings}
+              apSettings={apSettings}
+              apFollowers={apFollowers}
               syndications={federatedSyndications}
               replies={federatedReplies}
               onSave={async (patch) => {
@@ -8429,6 +8539,34 @@ export const App: React.FC = () => {
                   return true;
                 }
                 notify(`Bluesky reply failed: ${res?.error || 'unknown error'}`);
+                return false;
+              }}
+              onSaveAp={async (patch) => {
+                const updated = await window.studioApi!.saveActivityPubSettings?.(patch);
+                if (updated) setApSettings(updated);
+                await reloadBlueskyState();
+              }}
+              onRegisterApMailbox={async (params) => {
+                const res = await window.studioApi!.registerActivityPubMailbox?.(params);
+                await reloadBlueskyState();
+                return res || { ok: false, message: 'ActivityPub mailbox bridge unavailable.' };
+              }}
+              onClearAp={async () => {
+                await window.studioApi!.clearActivityPubSettings?.();
+                await reloadBlueskyState();
+              }}
+              onPullApMailbox={async () => {
+                const res = await window.studioApi!.pullActivityPubMailbox?.();
+                await reloadBlueskyState();
+                return res || { ok: false, processed: 0, newFollowers: 0, newReplies: 0, error: 'Bridge unavailable.' };
+              }}
+              onReplyToActivityPub={async (params) => {
+                const res = await window.studioApi!.replyToActivityPubNote?.(params);
+                if (res?.ok) {
+                  await reloadBlueskyState();
+                  return true;
+                }
+                notify(`Fediverse reply failed: ${res?.error || 'unknown error'}`);
                 return false;
               }}
             />
@@ -9179,7 +9317,7 @@ git push -u origin main --force`}
                         1. Google Analytics 4 (GA4) Telemetry Add-On
                       </h4>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Located in <strong>Publish & SFTP → 5. Google Analytics (GA4) Profile Add-On</strong>:
+                        Located in <strong>Publish & SFTP → Google Analytics (GA4) Profile Add-On</strong>:
                       </p>
                       <ol className="text-xs text-slate-400 list-decimal list-inside space-y-1.5 pl-1">
                         <li>
@@ -9223,7 +9361,7 @@ git push -u origin main --force`}
                         2. Google AdSense / Ads Monetization Add-On & Automatic <code>/ads.txt</code>
                       </h4>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Located in <strong>Publish & SFTP → 6. Google AdSense / Ads Monetization Add-On</strong>.
+                        Located in <strong>Publish & SFTP → Google AdSense / Ads Monetization Add-On</strong>.
                         Designed so static profile owners can generate ad revenue to offset hosting or
                         custom domain costs:
                       </p>
@@ -9275,7 +9413,7 @@ git push -u origin main --force`}
                         3. Public Guestbook Widget (Giscus / Utterances) & Dynamic CSP Hardening
                       </h4>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        In <strong>Publish & SFTP → 4. Real-Time Public Comment Threads</strong>, you can
+                        In <strong>Publish & SFTP → Real-Time Public Comment Threads</strong>, you can
                         also enable <strong>Giscus (GitHub Discussions)</strong> or{' '}
                         <strong>Utterances (GitHub Issues)</strong> so visitors without Webring Studio
                         can leave comments at the bottom of your wall.
