@@ -436,6 +436,43 @@ export class ActivityPubBridge {
     }
   }
 
+  public async unregisterMailbox(params: {
+    mailboxHubUrl: string;
+    handle: string;
+    ed25519PrivateKeyPem: string;
+    ed25519PublicKeyPem?: string;
+    keyRotations?: KeyRotationEntry[];
+  }): Promise<{ ok: boolean; error?: string }> {
+    assertNetworkAllowed();
+    const base = params.mailboxHubUrl.trim().replace(/\/+$/, '');
+    const handle = params.handle.trim().toLowerCase();
+    if (!base || !handle) return { ok: false, error: 'Missing mailboxHubUrl or handle.' };
+    const timestamp = new Date().toISOString();
+    const signable = { handle, timestamp, action: 'unregister' };
+    const signature = crypto
+      .sign(null, Buffer.from(canonicalizeJson(signable), 'utf8'), params.ed25519PrivateKeyPem)
+      .toString('base64url');
+    const hasRot = Array.isArray(params.keyRotations) && params.keyRotations.length > 0;
+    try {
+      const res = await fetch(`${base}/api/ext/ap-mailbox/v1/unregister`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'webring-studio' },
+        body: JSON.stringify({
+          ...signable,
+          signature,
+          ...(hasRot ? { publicKeyPem: params.ed25519PublicKeyPem, keyRotations: params.keyRotations } : {}),
+        }),
+      });
+      if (res.ok || res.status === 404) {
+        return { ok: true };
+      }
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return { ok: false, error: String(data.message || `Mailbox unregister failed (HTTP ${res.status}).`) };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   /**
    * Resolves a remote Fediverse actor's inbox URL and display info for handling `Follow` activities.
    */
