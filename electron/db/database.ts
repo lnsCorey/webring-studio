@@ -428,6 +428,45 @@ export interface PublishedCounts {
   endorsementCount: number;
 }
 
+export interface BlueskyFederationSettings {
+  enabled: boolean;
+  handle: string;
+  pdsUrl: string;
+  did: string;
+  defaultCrossPost: boolean;
+  pullRepliesOnSync: boolean;
+  hasAppPassword: boolean;
+  /** Only populated inside the main process when `includeSecret: true` is passed. */
+  appPassword?: string;
+}
+
+export interface FederatedSyndicationRecord {
+  itemId: string;
+  network: 'bluesky' | 'activitypub';
+  externalUri: string;
+  externalCid: string;
+  webUrl: string;
+  postedAt: string;
+  lastError: string;
+}
+
+export interface FederatedReplyRecord {
+  id: string;
+  itemId: string;
+  network: 'bluesky' | 'activitypub';
+  externalUri: string;
+  externalCid: string;
+  rootUri: string;
+  rootCid: string;
+  authorHandle: string;
+  authorName: string;
+  authorAvatar: string;
+  body: string;
+  webUrl: string;
+  createdAt: string;
+  fetchedAt?: string;
+}
+
 export interface SiteKey {
   siteUrl: string;
   did: string;
@@ -1221,6 +1260,37 @@ export class StudioDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      -- Phase E1: Local-only record of syndicated external posts (Bluesky / Fediverse)
+      CREATE TABLE IF NOT EXISTS federated_syndications (
+        item_id TEXT NOT NULL,
+        network TEXT NOT NULL,
+        external_uri TEXT NOT NULL DEFAULT '',
+        external_cid TEXT NOT NULL DEFAULT '',
+        web_url TEXT NOT NULL DEFAULT '',
+        posted_at TEXT NOT NULL,
+        last_error TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (item_id, network)
+      );
+
+      -- Phase E1: Local-only cache of inbound replies from federated networks
+      CREATE TABLE IF NOT EXISTS federated_replies (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        network TEXT NOT NULL,
+        external_uri TEXT NOT NULL,
+        external_cid TEXT NOT NULL,
+        root_uri TEXT NOT NULL,
+        root_cid TEXT NOT NULL,
+        author_handle TEXT NOT NULL DEFAULT '',
+        author_name TEXT NOT NULL DEFAULT '',
+        author_avatar TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        web_url TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_federated_replies_item ON federated_replies(item_id, created_at);
 
       -- When each of our published documents last changed, so republishing unchanged content
       -- gives byte-identical files (stable ETags for friends, nothing to re-upload)
@@ -5905,6 +5975,240 @@ export class StudioDatabase {
       afterBytes,
       freedBytes: Math.max(0, beforeBytes - afterBytes),
     };
+  }
+
+  // ── Phase E1: Client-Side Bluesky (ATProto) Federation ───────────────────────────────────
+
+  public getBlueskyFederationSettings(
+    options: { includeSecret?: boolean } = {}
+  ): BlueskyFederationSettings {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'blueskyFederationJson'")
+      .get() as { value: string } | undefined;
+    const defaults: BlueskyFederationSettings = {
+      enabled: false,
+      handle: '',
+      pdsUrl: 'https://bsky.social',
+      did: '',
+      defaultCrossPost: false,
+      pullRepliesOnSync: true,
+      hasAppPassword: false,
+    };
+    if (!row?.value) return defaults;
+    try {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      const rawSealed = typeof parsed.appPassword === 'string' ? parsed.appPassword : '';
+      let unsealed = '';
+      if (rawSealed) {
+        try {
+          unsealed = openSecret(rawSealed, this.keyCipher).trim();
+        } catch {
+          unsealed = '';
+        }
+      }
+      return {
+        enabled: Boolean(parsed.enabled),
+        handle: typeof parsed.handle === 'string' ? parsed.handle : '',
+        pdsUrl: typeof parsed.pdsUrl === 'string' && parsed.pdsUrl.trim() ? parsed.pdsUrl.trim() : 'https://bsky.social',
+        did: typeof parsed.did === 'string' ? parsed.did : '',
+        defaultCrossPost: Boolean(parsed.defaultCrossPost),
+        pullRepliesOnSync: parsed.pullRepliesOnSync !== false,
+        hasAppPassword: Boolean(rawSealed),
+        ...(options.includeSecret ? { appPassword: unsealed } : {}),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveBlueskyFederationSettings(
+    patch: Partial<{
+      enabled: boolean;
+      handle: string;
+      pdsUrl: string;
+      did: string;
+      defaultCrossPost: boolean;
+      pullRepliesOnSync: boolean;
+      appPassword: string;
+    }>,
+    options: { allowPlaintext?: boolean } = {}
+  ): BlueskyFederationSettings {
+    const existingRow = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'blueskyFederationJson'")
+      .get() as { value: string } | undefined;
+    let existingRaw: Record<string, unknown> = {};
+    if (existingRow?.value) {
+      try {
+        existingRaw = JSON.parse(existingRow.value) as Record<string, unknown>;
+      } catch {
+        existingRaw = {};
+      }
+    }
+
+    let nextSealedPassword = typeof existingRaw.appPassword === 'string' ? existingRaw.appPassword : '';
+    if (patch.appPassword !== undefined && patch.appPassword !== STORED_SECRET_PLACEHOLDER) {
+      const incoming = patch.appPassword.trim();
+      if (incoming) {
+        this.assertSecretCanBeStored(incoming, options);
+        nextSealedPassword = sealSecret(incoming, this.keyCipher);
+      } else {
+        nextSealedPassword = '';
+      }
+    }
+
+    const nextHandle =
+      patch.handle !== undefined
+        ? patch.handle.trim().replace(/^@/, '')
+        : typeof existingRaw.handle === 'string'
+          ? existingRaw.handle
+          : '';
+    const nextPds =
+      patch.pdsUrl !== undefined
+        ? patch.pdsUrl.trim().replace(/\/+$/, '') || 'https://bsky.social'
+        : typeof existingRaw.pdsUrl === 'string' && existingRaw.pdsUrl
+          ? existingRaw.pdsUrl
+          : 'https://bsky.social';
+    const nextDid =
+      patch.did !== undefined ? patch.did.trim() : typeof existingRaw.did === 'string' ? existingRaw.did : '';
+    const nextEnabled =
+      patch.enabled !== undefined
+        ? Boolean(patch.enabled)
+        : Boolean(existingRaw.enabled || (nextHandle && nextSealedPassword));
+    const nextDefaultCrossPost =
+      patch.defaultCrossPost !== undefined
+        ? Boolean(patch.defaultCrossPost)
+        : Boolean(existingRaw.defaultCrossPost);
+    const nextPullReplies =
+      patch.pullRepliesOnSync !== undefined
+        ? Boolean(patch.pullRepliesOnSync)
+        : existingRaw.pullRepliesOnSync !== false;
+
+    const stored = {
+      enabled: nextEnabled,
+      handle: nextHandle,
+      pdsUrl: nextPds,
+      did: nextDid,
+      defaultCrossPost: nextDefaultCrossPost,
+      pullRepliesOnSync: nextPullReplies,
+      appPassword: nextSealedPassword,
+    };
+
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('blueskyFederationJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(stored));
+
+    return this.getBlueskyFederationSettings({ includeSecret: false });
+  }
+
+  public clearBlueskyFederationSettings(): void {
+    this.db.prepare("DELETE FROM local_settings WHERE key = 'blueskyFederationJson'").run();
+  }
+
+  public recordFederatedSyndication(record: FederatedSyndicationRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO federated_syndications (item_id, network, external_uri, external_cid, web_url, posted_at, last_error)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(item_id, network) DO UPDATE SET
+           external_uri = excluded.external_uri,
+           external_cid = excluded.external_cid,
+           web_url = excluded.web_url,
+           posted_at = excluded.posted_at,
+           last_error = excluded.last_error`
+      )
+      .run(
+        record.itemId,
+        record.network,
+        record.externalUri,
+        record.externalCid,
+        record.webUrl,
+        record.postedAt,
+        record.lastError
+      );
+  }
+
+  public getFederatedSyndications(itemId?: string): FederatedSyndicationRecord[] {
+    const rows = (
+      itemId
+        ? this.db
+            .prepare('SELECT * FROM federated_syndications WHERE item_id = ? ORDER BY posted_at DESC')
+            .all(itemId)
+        : this.db.prepare('SELECT * FROM federated_syndications ORDER BY posted_at DESC').all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      itemId: String(r.item_id),
+      network: (r.network === 'activitypub' ? 'activitypub' : 'bluesky') as 'bluesky' | 'activitypub',
+      externalUri: String(r.external_uri || ''),
+      externalCid: String(r.external_cid || ''),
+      webUrl: String(r.web_url || ''),
+      postedAt: String(r.posted_at || ''),
+      lastError: String(r.last_error || ''),
+    }));
+  }
+
+  public upsertFederatedReplies(replies: FederatedReplyRecord[]): void {
+    if (replies.length === 0) return;
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(
+      `INSERT INTO federated_replies
+        (id, item_id, network, external_uri, external_cid, root_uri, root_cid, author_handle, author_name, author_avatar, body, web_url, created_at, fetched_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         author_handle = excluded.author_handle,
+         author_name = excluded.author_name,
+         author_avatar = excluded.author_avatar,
+         body = excluded.body,
+         web_url = excluded.web_url,
+         fetched_at = excluded.fetched_at`
+    );
+    this.transaction(() => {
+      for (const rep of replies) {
+        stmt.run(
+          rep.id,
+          rep.itemId,
+          rep.network,
+          rep.externalUri,
+          rep.externalCid,
+          rep.rootUri,
+          rep.rootCid,
+          rep.authorHandle,
+          rep.authorName,
+          rep.authorAvatar,
+          rep.body,
+          rep.webUrl,
+          rep.createdAt,
+          rep.fetchedAt || now
+        );
+      }
+    });
+  }
+
+  public getFederatedReplies(itemId?: string): FederatedReplyRecord[] {
+    const rows = (
+      itemId
+        ? this.db
+            .prepare('SELECT * FROM federated_replies WHERE item_id = ? ORDER BY created_at ASC')
+            .all(itemId)
+        : this.db.prepare('SELECT * FROM federated_replies ORDER BY created_at DESC LIMIT 200').all()
+    ) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      itemId: String(r.item_id),
+      network: (r.network === 'activitypub' ? 'activitypub' : 'bluesky') as 'bluesky' | 'activitypub',
+      externalUri: String(r.external_uri || ''),
+      externalCid: String(r.external_cid || ''),
+      rootUri: String(r.root_uri || ''),
+      rootCid: String(r.root_cid || ''),
+      authorHandle: String(r.author_handle || ''),
+      authorName: String(r.author_name || ''),
+      authorAvatar: String(r.author_avatar || ''),
+      body: String(r.body || ''),
+      webUrl: String(r.web_url || ''),
+      createdAt: String(r.created_at || ''),
+      fetchedAt: String(r.fetched_at || ''),
+    }));
   }
 
   /** Runs SQLite PRAGMA integrity_check on this database. */

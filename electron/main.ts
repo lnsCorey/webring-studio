@@ -27,7 +27,8 @@ import { WebringMcpServer } from './mcp/mcpServer';
 import { McpHttpServer } from './mcp/mcpHttpServer';
 import { DEMO_PEER_FOLDER_NAME } from './db/legacyDemoContent';
 import { checkExportFolder, ExportFolderRefusedError } from './services/siteGenerator';
-import { spkiFingerprint } from './db/database';
+import { spkiFingerprint, STORED_SECRET_PLACEHOLDER } from './db/database';
+import { AtprotoBridge } from './services/atprotoBridge';
 import { isRingMemberFlagged } from './services/ringService';
 import {
   describePreset,
@@ -1821,6 +1822,164 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('studio:recovery-apply-cert', (_e, certObj: unknown) =>
     personaManager.getActiveContext().db.applySocialRecoveryCertificate(certObj)
+  );
+  // Phase E1: Client-Side Bluesky (ATProto) Federation
+  const atprotoBridge = new AtprotoBridge();
+
+  ipcMain.handle('studio:fed-bluesky-get', () => {
+    const ctx = personaManager.getActiveContext();
+    return {
+      settings: ctx.db.getBlueskyFederationSettings({ includeSecret: false }),
+      syndications: ctx.db.getFederatedSyndications(),
+      replies: ctx.db.getFederatedReplies(),
+    };
+  });
+
+  ipcMain.handle(
+    'studio:fed-bluesky-save',
+    (_e, patch: Record<string, unknown>, options?: { allowPlaintext?: boolean }) => {
+      const ctx = personaManager.getActiveContext();
+      return ctx.db.saveBlueskyFederationSettings(patch || {}, options);
+    }
+  );
+
+  ipcMain.handle('studio:fed-bluesky-clear', () => {
+    personaManager.getActiveContext().db.clearBlueskyFederationSettings();
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    'studio:fed-bluesky-test',
+    async (_e, override?: { handle?: string; pdsUrl?: string; appPassword?: string }) => {
+      const ctx = personaManager.getActiveContext();
+      const stored = ctx.db.getBlueskyFederationSettings({ includeSecret: true });
+      const handle = String(override?.handle ?? stored.handle ?? '').trim();
+      const pdsUrl = String(override?.pdsUrl ?? stored.pdsUrl ?? 'https://bsky.social').trim();
+      const rawPass = override?.appPassword;
+      const appPassword =
+        rawPass && rawPass !== STORED_SECRET_PLACEHOLDER ? String(rawPass).trim() : stored.appPassword || '';
+      const result = await atprotoBridge.testConnection({ handle, pdsUrl, appPassword });
+      if (result.ok && result.did) {
+        ctx.db.saveBlueskyFederationSettings({
+          enabled: true,
+          handle: result.handle || handle,
+          pdsUrl: result.pdsUrl || pdsUrl,
+          did: result.did,
+          ...(rawPass && rawPass !== STORED_SECRET_PLACEHOLDER ? { appPassword } : {}),
+        });
+      }
+      return result;
+    }
+  );
+
+  ipcMain.handle('studio:fed-bluesky-crosspost', async (_e, itemId: string) => {
+    const ctx = personaManager.getActiveContext();
+    const stored = ctx.db.getBlueskyFederationSettings({ includeSecret: true });
+    if (!stored.enabled || !stored.handle || !stored.appPassword) {
+      return { ok: false, error: 'Connect your Bluesky account in Settings → Federation first.' };
+    }
+    const item = ctx.db.getItems().find((i) => i.id === itemId);
+    if (!item) {
+      return { ok: false, error: 'Post not found.' };
+    }
+    const res = await atprotoBridge.crossPostItem(
+      { handle: stored.handle, pdsUrl: stored.pdsUrl, appPassword: stored.appPassword },
+      {
+        itemId: item.id,
+        title: item.title,
+        commentary: item.commentary,
+        canonicalUrl: item.canonicalUrl || item.targetUrl || '',
+        tags: item.tags,
+      }
+    );
+    ctx.db.recordFederatedSyndication({
+      itemId: item.id,
+      network: 'bluesky',
+      externalUri: res.uri || '',
+      externalCid: res.cid || '',
+      webUrl: res.webUrl || '',
+      postedAt: new Date().toISOString(),
+      lastError: res.ok ? '' : res.error || 'Unknown error',
+    });
+    return res;
+  });
+
+  ipcMain.handle('studio:fed-bluesky-pull-replies', async (_e, itemId?: string) => {
+    const ctx = personaManager.getActiveContext();
+    const stored = ctx.db.getBlueskyFederationSettings({ includeSecret: true });
+    if (!stored.enabled || !stored.handle || !stored.appPassword) {
+      return { ok: false, pulled: 0, replies: [], error: 'Bluesky is not connected.' };
+    }
+    const syndications = ctx.db
+      .getFederatedSyndications(itemId)
+      .filter((s) => s.network === 'bluesky' && s.externalUri && s.externalCid);
+    let totalPulled = 0;
+    for (const syn of syndications) {
+      const pulled = await atprotoBridge.pullRepliesForPost(
+        { handle: stored.handle, pdsUrl: stored.pdsUrl, appPassword: stored.appPassword },
+        syn.itemId,
+        syn.externalUri,
+        syn.externalCid
+      );
+      ctx.db.upsertFederatedReplies(pulled);
+      totalPulled += pulled.length;
+    }
+    return {
+      ok: true,
+      pulled: totalPulled,
+      replies: ctx.db.getFederatedReplies(itemId),
+    };
+  });
+
+  ipcMain.handle(
+    'studio:fed-bluesky-reply',
+    async (
+      _e,
+      params: {
+        itemId: string;
+        text: string;
+        rootUri: string;
+        rootCid: string;
+        parentUri: string;
+        parentCid: string;
+      }
+    ) => {
+      const ctx = personaManager.getActiveContext();
+      const stored = ctx.db.getBlueskyFederationSettings({ includeSecret: true });
+      if (!stored.enabled || !stored.handle || !stored.appPassword) {
+        return { ok: false, error: 'Bluesky is not connected.' };
+      }
+      const res = await atprotoBridge.replyToPost(
+        { handle: stored.handle, pdsUrl: stored.pdsUrl, appPassword: stored.appPassword },
+        {
+          text: String(params?.text || ''),
+          rootUri: String(params?.rootUri || ''),
+          rootCid: String(params?.rootCid || ''),
+          parentUri: String(params?.parentUri || ''),
+          parentCid: String(params?.parentCid || ''),
+        }
+      );
+      if (res.ok && res.uri && res.cid) {
+        ctx.db.upsertFederatedReplies([
+          {
+            id: `bsky:${res.uri}`,
+            itemId: String(params.itemId || ''),
+            network: 'bluesky',
+            externalUri: res.uri,
+            externalCid: res.cid,
+            rootUri: String(params.rootUri || ''),
+            rootCid: String(params.rootCid || ''),
+            authorHandle: stored.handle,
+            authorName: ctx.db.getProfile().displayName || stored.handle,
+            authorAvatar: '',
+            body: String(params.text || '').trim(),
+            webUrl: res.webUrl || '',
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+      }
+      return res;
+    }
   );
   ipcMain.handle('studio:data-compact-db', () => dataManagement.compactActiveDatabase());
   ipcMain.handle('studio:data-check-integrity', () => dataManagement.checkActiveDatabaseIntegrity());

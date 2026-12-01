@@ -117,61 +117,105 @@ export async function getSetupStatus(
   const profile = ctx.db.getProfile();
   const settings = profile.publishSettings;
   const setupState = ctx.db.getSetupState();
+  const deployMethod: 'relay' | 'github' | 'remote' =
+    settings.deployMethod === 'relay' || settings.deployMethod === 'github' || settings.deployMethod === 'remote'
+      ? settings.deployMethod
+      : settings.githubToken || settings.githubOwner || settings.githubRepo
+        ? 'github'
+        : settings.host?.trim()
+          ? 'remote'
+          : 'relay';
   const steps: SetupStep[] = [];
-  const add = (id: SetupStepId, state: SetupStepState, detail: string) =>
-    steps.push({ id, title: STEP_TITLES[id], state, detail });
+  const add = (id: SetupStepId, state: SetupStepState, detail: string, titleOverride?: string) =>
+    steps.push({ id, title: titleOverride || STEP_TITLES[id], state, detail });
 
   const named = Boolean(profile.displayName?.trim()) && profile.displayName.trim() !== PLACEHOLDER_DISPLAY_NAME;
   add('profile', named ? 'done' : 'todo', named ? `Shown as "${profile.displayName}".` : 'Choose the name people see on your site.');
 
-  // GitHub
   let githubLogin: string | undefined;
-  const hasToken = Boolean(settings.githubToken);
-  if (!hasToken) {
-    add('github', 'todo', 'Sign in with GitHub so Studio can create your site and publish it.');
-  } else if (options.checkGitHub) {
-    const token = storedGitHubToken(ctx);
-    if (!token) {
-      add('github', 'done', 'A GitHub sign-in is saved. Open Webring Studio to check it still works.');
+
+  if (deployMethod === 'relay') {
+    const relayUrl = (settings.relayUrl || '').trim().replace(/\/+$/, '');
+    const relayHandle = (settings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    if (relayUrl && relayHandle) {
+      add('github', 'done', `Connected to Community Relay (${relayUrl}/${relayHandle}).`, 'Community Relay');
     } else {
-      let user: GitHubUser | null = null;
-      let unreachable = false;
-      try {
-        user = await cachedGitHubUser(ctx, token, deps);
-      } catch {
-        unreachable = true;
-      }
-      if (user) {
-        githubLogin = user.login;
-        add('github', 'done', `Signed in as ${user.login}.`);
-      } else if (unreachable) {
-        add('github', 'done', "A GitHub sign-in is saved (GitHub couldn't be reached to check it).");
-      } else {
-        add('github', 'attention', 'GitHub no longer accepts the saved sign-in (it may have been revoked). Sign in again.');
-      }
+      add(
+        'github',
+        'todo',
+        'Connect to a Webring Hub with Community Relay enabled and claim your handle.',
+        'Community Relay'
+      );
+    }
+    const actual = normalizeSiteUrl(profile.siteUrl);
+    if (!isPlaceholderSiteUrl(profile.siteUrl) && actual) {
+      add('site', 'done', `${actual} (Community Relay).`);
+    } else {
+      add('site', 'todo', 'Claim your handle on a Community Relay to set your public site address.');
+    }
+  } else if (deployMethod === 'remote') {
+    const host = (settings.host || '').trim();
+    const user = (settings.username || '').trim();
+    if (host && user) {
+      add('github', 'done', `Configured ${(settings.protocol || 'sftp').toUpperCase()} host ${host}.`, 'Personal Web Host');
+    } else {
+      add('github', 'todo', 'Enter your SFTP/FTP server host, username, and credentials.', 'Personal Web Host');
+    }
+    const actual = normalizeSiteUrl(profile.siteUrl);
+    if (!isPlaceholderSiteUrl(profile.siteUrl) && actual) {
+      add('site', 'done', `${actual} (Personal Web Host).`);
+    } else {
+      add('site', 'todo', 'Enter the public URL of your web host (e.g. https://yourdomain.com).');
     }
   } else {
-    add('github', 'done', settings.githubOwner ? `Connected to GitHub as ${settings.githubOwner}.` : 'A GitHub sign-in is saved.');
-  }
-
-  // Site address and repo
-  const owner = (settings.githubOwner || '').trim();
-  const repo = (settings.githubRepo || '').trim();
-  if (!owner || !repo) {
-    add('site', 'todo', 'Create the GitHub repository that will hold your public site.');
-  } else {
-    const expected = expectedGitHubSiteUrl(owner, repo, settings.githubCustomDomain);
-    const actual = normalizeSiteUrl(profile.siteUrl);
-    if (isPlaceholderSiteUrl(profile.siteUrl)) {
-      add('site', 'attention', `Your site address isn't set. For ${owner}/${repo} it should be ${expected}.`);
-    } else if (actual.toLowerCase() !== expected.toLowerCase()) {
-      add(
-        'site',
-        'attention',
-        `Your site address is ${actual}, but ${owner}/${repo} is served at ${expected}. Friends won't find your site until these match.`
-      );
+    // GitHub
+    const hasToken = Boolean(settings.githubToken);
+    if (!hasToken) {
+      add('github', 'todo', 'Sign in with GitHub so Studio can create your site and publish it.');
+    } else if (options.checkGitHub) {
+      const token = storedGitHubToken(ctx);
+      if (!token) {
+        add('github', 'done', 'A GitHub sign-in is saved. Open Webring Studio to check it still works.');
+      } else {
+        let user: GitHubUser | null = null;
+        let unreachable = false;
+        try {
+          user = await cachedGitHubUser(ctx, token, deps);
+        } catch {
+          unreachable = true;
+        }
+        if (user) {
+          githubLogin = user.login;
+          add('github', 'done', `Signed in as ${user.login}.`);
+        } else if (unreachable) {
+          add('github', 'done', "A GitHub sign-in is saved (GitHub couldn't be reached to check it).");
+        } else {
+          add('github', 'attention', 'GitHub no longer accepts the saved sign-in (it may have been revoked). Sign in again.');
+        }
+      }
     } else {
-      add('site', 'done', `${actual} (from ${owner}/${repo}).`);
+      add('github', 'done', settings.githubOwner ? `Connected to GitHub as ${settings.githubOwner}.` : 'A GitHub sign-in is saved.');
+    }
+
+    // Site address and repo
+    const owner = (settings.githubOwner || '').trim();
+    const repo = (settings.githubRepo || '').trim();
+    if (!owner || !repo) {
+      add('site', 'todo', 'Create the GitHub repository that will hold your public site.');
+    } else {
+      const expected = expectedGitHubSiteUrl(owner, repo, settings.githubCustomDomain);
+      const actual = normalizeSiteUrl(profile.siteUrl);
+      if (isPlaceholderSiteUrl(profile.siteUrl)) {
+        add('site', 'attention', `Your site address isn't set. For ${owner}/${repo} it should be ${expected}.`);
+      } else if (actual.toLowerCase() !== expected.toLowerCase()) {
+        add(
+          'site',
+          'attention',
+          `Your site address is ${actual}, but ${owner}/${repo} is served at ${expected}. Friends won't find your site until these match.`
+        );
+      } else {
+        add('site', 'done', `${actual} (from ${owner}/${repo}).`);
+      }
     }
   }
 
@@ -202,7 +246,11 @@ export async function getSetupStatus(
     nextStep: next ? next.id : null,
     complete: !next,
     dismissed: Boolean(setupState.dismissedAt),
+    deployMethod,
     ...(githubLogin ? { githubLogin } : {}),
+    ...(settings.relayUrl ? { relayUrl: settings.relayUrl } : {}),
+    ...(settings.relayHandle ? { relayHandle: settings.relayHandle } : {}),
+    ...(settings.host ? { remoteHost: settings.host } : {}),
     siteUrl: profile.siteUrl,
     did: profile.did,
   };
@@ -312,13 +360,54 @@ export async function configureGitHubSite(
   };
 }
 
-/** Publishes to the configured GitHub repo. */
+/** Publishes to the persona's configured setup destination (Community Relay, GitHub Pages, or Personal Web Host). */
 export async function publishGitHubSite(
   ctx: ActivePersonaContext,
   paths: PublishPaths,
   deps: SetupDeps = {}
 ): Promise<PublishResult> {
   const settings = ctx.db.getProfile().publishSettings;
+  const method: 'relay' | 'github' | 'remote' =
+    settings.deployMethod === 'relay' || settings.deployMethod === 'github' || settings.deployMethod === 'remote'
+      ? settings.deployMethod
+      : settings.githubOwner && settings.githubRepo && settings.githubToken
+        ? 'github'
+        : settings.relayUrl && settings.relayHandle
+          ? 'relay'
+          : settings.host && settings.username
+            ? 'remote'
+            : 'github';
+
+  if (method === 'relay') {
+    if (!settings.relayUrl?.trim() || !settings.relayHandle?.trim()) {
+      return {
+        success: false,
+        mode: 'relay',
+        destination: '',
+        filesPublished: 0,
+        message: 'Claim your Community Relay slot first.',
+      };
+    }
+    const result = deps.publish ? await deps.publish(ctx) : await publishTo(ctx, 'relay', paths);
+    if (result.success) ctx.db.updateSetupState({ lastLiveCheck: undefined });
+    return result;
+  }
+
+  if (method === 'remote') {
+    if (!settings.host?.trim() || !settings.username?.trim()) {
+      return {
+        success: false,
+        mode: settings.protocol || 'sftp',
+        destination: '',
+        filesPublished: 0,
+        message: 'Configure your Personal Web Host (SFTP/FTP) settings first.',
+      };
+    }
+    const result = deps.publish ? await deps.publish(ctx) : await publishTo(ctx, 'remote', paths);
+    if (result.success) ctx.db.updateSetupState({ lastLiveCheck: undefined });
+    return result;
+  }
+
   if (!settings.githubOwner || !settings.githubRepo || !settings.githubToken) {
     return {
       success: false,
@@ -352,8 +441,11 @@ export async function checkLiveSite(ctx: ActivePersonaContext, deps: SetupDeps =
   }
 
   let pagesBuild: PagesBuildStatus | undefined;
-  const token = storedGitHubToken(ctx);
-  if (token && settings.githubOwner && settings.githubRepo) {
+  const isGitHubDeploy =
+    settings.deployMethod === 'github' ||
+    (!settings.deployMethod && Boolean(settings.githubOwner && settings.githubRepo && settings.githubToken));
+  const token = isGitHubDeploy ? storedGitHubToken(ctx) : undefined;
+  if (isGitHubDeploy && token && settings.githubOwner && settings.githubRepo) {
     try {
       pagesBuild = await githubApi(ctx, deps).getPagesBuildStatus(token, settings.githubOwner, settings.githubRepo);
     } catch {
@@ -385,7 +477,10 @@ export async function checkLiveSite(ctx: ActivePersonaContext, deps: SetupDeps =
     didDoc = (await fetchJson(`${siteUrl}/.well-known/did.json${bust}`)) as typeof didDoc;
   } catch (err) {
     const building = pagesBuild && (pagesBuild.status === 'building' || pagesBuild.status === 'queued');
-    if (building || (!pagesBuild && now.getTime() - Date.parse(settings.lastPublishedAt) < 10 * 60 * 1000)) {
+    if (
+      isGitHubDeploy &&
+      (building || (!pagesBuild && now.getTime() - Date.parse(settings.lastPublishedAt) < 10 * 60 * 1000))
+    ) {
       return finish({
         state: 'building',
         siteUrl,
@@ -422,7 +517,9 @@ export async function checkLiveSite(ctx: ActivePersonaContext, deps: SetupDeps =
           state: 'stale',
           siteUrl,
           ...(pagesBuild ? { pagesBuild } : {}),
-          message: 'Your site is online, but GitHub is still showing the previous version. It updates within about 10 minutes.',
+          message: isGitHubDeploy
+            ? 'Your site is online, but GitHub is still showing the previous version. It updates within about 10 minutes.'
+            : 'Your site is online, but your host is still serving a cached copy of the previous version. Check again in a moment.',
         });
       }
     } catch {

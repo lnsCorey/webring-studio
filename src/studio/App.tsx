@@ -27,6 +27,12 @@ import { ItemEdit, ItemEditor } from './ItemEditor';
 import { HorizontalTabs } from './HorizontalTabs';
 import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
 import { AdvancedSettingsView, AutoPublishTriggersView } from './AdvancedSettingsView';
+import {
+  BlueskySettingsView,
+  FederatedReplyView,
+  FederatedSyndicationView,
+  FederationSettingsView,
+} from './FederationSettingsView';
 import { HostSwitchModal } from './HostSwitchModal';
 import {
   DEFAULT_FEED_RANKING,
@@ -338,7 +344,7 @@ interface PersonaScheduleView {
   label: string;
   schedule: {
     sync: ScheduleJob;
-    publish: ScheduleJob & { destination: 'local' | 'remote' | 'github'; syncFirst: boolean };
+    publish: ScheduleJob & { destination: 'local' | 'remote' | 'github' | 'relay'; syncFirst: boolean };
     autoPublish: AutoPublishSettingsView;
   };
   autoPublishStatus: AutoPublishStatusView | null;
@@ -763,6 +769,42 @@ declare global {
         removedFiles: number;
         message: string;
       }>;
+      getBlueskyFederationState?: () => Promise<{
+        settings: BlueskySettingsView;
+        syndications: FederatedSyndicationView[];
+        replies: FederatedReplyView[];
+      }>;
+      saveBlueskyFederationSettings?: (
+        patch: unknown,
+        options?: { allowPlaintext?: boolean }
+      ) => Promise<BlueskySettingsView>;
+      clearBlueskyFederationSettings?: () => Promise<{ ok: boolean }>;
+      testBlueskyConnection?: (override?: {
+        handle?: string;
+        pdsUrl?: string;
+        appPassword?: string;
+      }) => Promise<{ ok: boolean; did?: string; handle?: string; pdsUrl?: string; message: string }>;
+      crossPostItemToBluesky?: (itemId: string) => Promise<{
+        ok: boolean;
+        uri?: string;
+        cid?: string;
+        webUrl?: string;
+        error?: string;
+      }>;
+      pullBlueskyReplies?: (itemId?: string) => Promise<{
+        ok: boolean;
+        pulled: number;
+        replies: FederatedReplyView[];
+        error?: string;
+      }>;
+      replyToBlueskyPost?: (params: {
+        itemId: string;
+        text: string;
+        rootUri: string;
+        rootCid: string;
+        parentUri: string;
+        parentCid: string;
+      }) => Promise<{ ok: boolean; uri?: string; cid?: string; webUrl?: string; error?: string }>;
       getSetupStatus?: SetupApi['getSetupStatus'];
       githubLoginAvailable?: SetupApi['githubLoginAvailable'];
       githubLoginStart?: SetupApi['githubLoginStart'];
@@ -878,7 +920,8 @@ type StudioTab =
   | 'mcp'
   | 'help'
   | 'data'
-  | 'advanced';
+  | 'advanced'
+  | 'federation';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<StudioTab>('feed');
@@ -932,7 +975,7 @@ export const App: React.FC = () => {
         ? 'social'
         : activeTab === 'help'
           ? 'help'
-          : activeTab === 'data' || activeTab === 'advanced'
+          : activeTab === 'data' || activeTab === 'advanced' || activeTab === 'federation'
             ? 'settings'
             : 'site';
     setOpenSidebarSections((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
@@ -1189,6 +1232,32 @@ export const App: React.FC = () => {
     slotCount?: number;
     message?: string;
   } | null>(null);
+  // Phase E1: Bluesky Federation state
+  const [blueskySettings, setBlueskySettings] = useState<BlueskySettingsView>({
+    enabled: false,
+    handle: '',
+    pdsUrl: 'https://bsky.social',
+    did: '',
+    defaultCrossPost: false,
+    pullRepliesOnSync: true,
+    hasAppPassword: false,
+  });
+  const [federatedSyndications, setFederatedSyndications] = useState<FederatedSyndicationView[]>([]);
+  const [federatedReplies, setFederatedReplies] = useState<FederatedReplyView[]>([]);
+  const [crossPostBluesky, setCrossPostBluesky] = useState(false);
+
+  const reloadBlueskyState = async () => {
+    if (!window.studioApi?.getBlueskyFederationState) return;
+    try {
+      const state = await window.studioApi.getBlueskyFederationState();
+      setBlueskySettings(state.settings);
+      setFederatedSyndications(state.syndications || []);
+      setFederatedReplies(state.replies || []);
+      setCrossPostBluesky(Boolean(state.settings.enabled && state.settings.hasAppPassword && state.settings.defaultCrossPost));
+    } catch {
+      // ignore on older preload
+    }
+  };
   const [hostSwitchBusy, setHostSwitchBusy] = useState(false);
   const [hostSwitchError, setHostSwitchError] = useState<string | null>(null);
 
@@ -1470,6 +1539,8 @@ export const App: React.FC = () => {
           setupCheckLive: window.studioApi.setupCheckLive,
           setupDismiss: window.studioApi.setupDismiss,
           openExternal: window.studioApi.openExternal,
+          probeRelay: window.studioApi.probeRelay,
+          claimRelaySlot: window.studioApi.claimRelaySlot,
         }
       : null;
 
@@ -1493,6 +1564,7 @@ export const App: React.FC = () => {
     if (!window.studioApi) return;
     void refreshSetupStatus();
     void reloadWebringHubs();
+    void reloadBlueskyState();
     const data = await window.studioApi.getBundle();
     if (data.activePersonaId) {
       setActivePersonaId(data.activePersonaId);
@@ -2083,8 +2155,9 @@ export const App: React.FC = () => {
       }
     }
 
+    let createdItem: { id?: string } | undefined;
     try {
-      await window.studioApi.createItem({
+      createdItem = (await window.studioApi.createItem({
       ...(itemType === 'post' ? { event: postFields.event, listing: postFields.listing, vouch: postFields.vouch } : {}),
       type: itemType,
       title: itemTitle.trim(),
@@ -2099,10 +2172,24 @@ export const App: React.FC = () => {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean),
-      });
+      })) as { id?: string } | undefined;
     } catch (err) {
       notify(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err));
       return;
+    }
+    let blueskyNote = '';
+    if (
+      crossPostBluesky &&
+      blueskySettings.enabled &&
+      blueskySettings.hasAppPassword &&
+      createdItem?.id &&
+      window.studioApi.crossPostItemToBluesky
+    ) {
+      const bskyRes = await window.studioApi.crossPostItemToBluesky(createdItem.id);
+      blueskyNote = bskyRes.ok
+        ? ' Also shared to 🦋 Bluesky!'
+        : ` (Bluesky cross-post failed: ${bskyRes.error || 'unknown error'})`;
+      void reloadBlueskyState();
     }
     const createdKind = itemType === 'post' && postFields.event ? 'Event' : itemType === 'post' && postFields.listing ? (postFields.listing.kind === 'ask' ? 'Ask' : 'Offer') : itemType === 'post' && postFields.vouch ? 'Vouch' : null;
     setItemExtras(EMPTY_POST_EXTRAS);
@@ -2123,7 +2210,7 @@ export const App: React.FC = () => {
           : itemType === 'comment'
           ? 'Comment'
           : itemType.charAt(0).toUpperCase() + itemType.slice(1)
-      )
+      ) + blueskyNote
     );
   };
 
@@ -3016,7 +3103,7 @@ export const App: React.FC = () => {
           relayUrl: relayUrl.replace(/\/+$/, ''),
           relayHandle: res.handle || handle,
         }));
-        await refresh();
+        await refreshStudioData();
         notify(
           res.alreadyClaimed
             ? `Re-connected to your existing Community Relay slot: ${res.siteUrl}`
@@ -3032,13 +3119,16 @@ export const App: React.FC = () => {
 
   const executePublishRelay = async (settingsToUse: PublishSettingsState) => {
     if (!window.studioApi?.publishRelay) return;
-    const includeAgentChanges = await confirmHeldAgentChanges('publish to Community Relay');
-    if (includeAgentChanges === null) return;
+    await saveProfile({ publishSettings: settingsToUse });
+    const options = await confirmPublishWithHeldChanges();
+    if (!options) return;
+    notify(`Saved settings & publishing to Community Relay ${settingsToUse.relayUrl}/${settingsToUse.relayHandle}...`);
     setRelayDeploying(true);
     try {
-      const res = await window.studioApi.publishRelay(settingsToUse, { includeAgentChanges });
+      const res = await window.studioApi.publishRelay(settingsToUse, options);
+      void refreshSecurityStatus();
+      await refreshStudioData();
       notify(res.message);
-      if (res.success) await refresh();
     } finally {
       setRelayDeploying(false);
     }
@@ -3057,7 +3147,7 @@ export const App: React.FC = () => {
         previousLabel: prev.label,
         previousSiteUrl: prev.siteUrl,
         nextMethod: 'relay',
-        nextLabel: `${(nextSettings.relayUrl || '').trim().replace(/\/+$/, '')}/~${(nextSettings.relayHandle || '').trim().replace(/^~+/, '')}`,
+        nextLabel: `${(nextSettings.relayUrl || '').trim().replace(/\/+$/, '')}/${(nextSettings.relayHandle || '').trim().replace(/^~+/, '')}`,
         nextSiteUrl: bundle?.profile.siteUrl || siteUrl || '',
       });
       return;
@@ -3091,6 +3181,15 @@ export const App: React.FC = () => {
     } finally {
       setHostSwitchBusy(false);
     }
+  };
+
+  useEffect(() => {
+    setFeedRankingState(loadFeedRankingConfig(activePersonaId));
+  }, [activePersonaId]);
+
+  const handleUpdateFeedRanking = (next: FeedRankingConfig) => {
+    setFeedRankingState(next);
+    saveFeedRankingConfig(activePersonaId, next);
   };
 
   if (!bundle) {
@@ -3161,13 +3260,6 @@ export const App: React.FC = () => {
         };
       }),
   ];
-  useEffect(() => {
-    setFeedRankingState(loadFeedRankingConfig(activePersonaId));
-  }, [activePersonaId]);
-  const handleUpdateFeedRanking = (next: FeedRankingConfig) => {
-    setFeedRankingState(next);
-    saveFeedRankingConfig(activePersonaId, next);
-  };
 
   const rankingContext: FeedRankingContext = (() => {
     const closeFriendUrls = new Set<string>();
@@ -3337,6 +3429,12 @@ export const App: React.FC = () => {
       id: 'advanced',
       label: 'Advanced',
       icon: <Sliders className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'federation',
+      label: 'Federation',
+      icon: <Globe className="w-4 h-4 shrink-0" />,
+      badge: federatedReplies.length > 0 ? federatedReplies.length : undefined,
     },
   ];
   const settingsHasAlert = settingsNavItems.some((i) => Boolean(i.alert));
@@ -4118,6 +4216,23 @@ export const App: React.FC = () => {
               handleSaveItemEdit={handleSaveItemEdit}
               handleDeleteItem={handleDeleteItem}
               mediaSrc={mediaSrc}
+              blueskyConnected={Boolean(blueskySettings.enabled && blueskySettings.hasAppPassword)}
+              blueskyHandle={blueskySettings.handle}
+              crossPostBluesky={crossPostBluesky}
+              setCrossPostBluesky={setCrossPostBluesky}
+              syndications={federatedSyndications}
+              federatedReplies={federatedReplies}
+              onCrossPostToBluesky={async (itemId) => {
+                if (!window.studioApi?.crossPostItemToBluesky) return;
+                const res = await window.studioApi.crossPostItemToBluesky(itemId);
+                notify(
+                  res.ok
+                    ? `Cross-posted to 🦋 Bluesky (${res.webUrl || 'live'})!`
+                    : `Bluesky cross-post failed: ${res.error || 'unknown error'}`
+                );
+                await reloadBlueskyState();
+              }}
+              onOpenExternal={(url) => void window.studioApi?.openExternal(url)}
               onPickEditImage={async () => {
                 try {
                   const imported = await window.studioApi?.importImage();
@@ -6305,7 +6420,7 @@ export const App: React.FC = () => {
                           value={activeSchedule.schedule.publish.destination}
                           onChange={(e) =>
                             handleSetSchedule({
-                              publish: { destination: e.target.value as 'local' | 'remote' | 'github' },
+                              publish: { destination: e.target.value as 'local' | 'remote' | 'github' | 'relay' },
                             })
                           }
                           className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800"
@@ -7138,7 +7253,7 @@ export const App: React.FC = () => {
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-slate-400 mb-1">
-                          Site Handle (published at <code>/~handle/</code>)
+                          Site Handle (published at <code>/handle/</code>)
                         </label>
                         <input
                           type="text"
@@ -8277,6 +8392,44 @@ export const App: React.FC = () => {
               onOpenPublishSettings={() => {
                 setPublishSubTab('deploy-site');
                 setActiveTab('publish');
+              }}
+            />
+          )}
+
+          {/* TAB 13: SETTINGS -> FEDERATION (Phase E1: Bluesky Direct) */}
+          {activeTab === 'federation' && window.studioApi && (
+            <FederationSettingsView
+              settings={blueskySettings}
+              syndications={federatedSyndications}
+              replies={federatedReplies}
+              onSave={async (patch) => {
+                const updated = await window.studioApi!.saveBlueskyFederationSettings?.(patch);
+                if (updated) setBlueskySettings(updated);
+                await reloadBlueskyState();
+              }}
+              onTest={async (override) => {
+                const res = await window.studioApi!.testBlueskyConnection?.(override);
+                await reloadBlueskyState();
+                return res || { ok: false, message: 'Bluesky bridge unavailable.' };
+              }}
+              onClear={async () => {
+                await window.studioApi!.clearBlueskyFederationSettings?.();
+                await reloadBlueskyState();
+              }}
+              onPullReplies={async () => {
+                const res = await window.studioApi!.pullBlueskyReplies?.();
+                if (res && !res.ok && res.error) throw new Error(res.error);
+                await reloadBlueskyState();
+              }}
+              onOpenExternal={(url) => void window.studioApi?.openExternal(url)}
+              onReplyToBluesky={async (params) => {
+                const res = await window.studioApi!.replyToBlueskyPost?.(params);
+                if (res?.ok) {
+                  await reloadBlueskyState();
+                  return true;
+                }
+                notify(`Bluesky reply failed: ${res?.error || 'unknown error'}`);
+                return false;
               }}
             />
           )}
@@ -9880,8 +10033,7 @@ git push -u origin main --force`}
                           crawling?
                         </h4>
                         <p className="text-xs text-slate-300 leading-relaxed">
-                          Webring Studio's <code>RingCrawler</code> and static site generator include
-                          these defenses:
+                          Webring Studio's <code>RingCrawler</code> and static site generator include:
                         </p>
                         <ul className="text-xs text-slate-400 list-disc list-inside space-y-1 pl-2">
                           <li>
@@ -10180,14 +10332,52 @@ git push -u origin main --force`}
             bio: bundle.profile.bio,
             siteUrl: bundle.profile.siteUrl,
           }}
+          initialPublishSettings={{
+            deployMethod: publishSettings.deployMethod,
+            relayUrl: publishSettings.relayUrl,
+            relayHandle: publishSettings.relayHandle,
+            relayInviteCode: publishSettings.relayInviteCode,
+            protocol: publishSettings.protocol,
+            host: publishSettings.host,
+            port: publishSettings.port,
+            username: publishSettings.username,
+            remotePath: publishSettings.remotePath,
+          }}
           onSaveProfile={async (changes) => {
             await saveProfile(changes);
             await refreshStudioData();
           }}
-          onEnableSchedule={async () => {
+          onSelectDeployMethod={async (method) => {
+            const nextSettings: PublishSettingsState = { ...publishSettings, deployMethod: method };
+            setPublishSettings(nextSettings);
+            await saveProfile({ publishSettings: nextSettings });
+            await refreshStudioData();
+          }}
+          onSaveRemoteHost={async (remote) => {
+            const nextSettings: PublishSettingsState = {
+              ...publishSettings,
+              deployMethod: 'remote',
+              protocol: remote.protocol,
+              host: remote.host,
+              port: remote.port,
+              username: remote.username,
+              ...(remote.password ? { password: remote.password } : {}),
+              remotePath: remote.remotePath,
+            };
+            setPublishSettings(nextSettings);
+            setSiteUrl(remote.siteUrl);
+            await saveProfile({ siteUrl: remote.siteUrl, publishSettings: nextSettings });
+            await refreshStudioData();
+          }}
+          onEnableSchedule={async (destination) => {
             await handleSetSchedule({
               sync: { enabled: true, preset: { kind: 'interval', minutes: 60 } },
-              publish: { enabled: true, preset: { kind: 'daily', time: '09:00' }, destination: 'github', syncFirst: true },
+              publish: {
+                enabled: true,
+                preset: { kind: 'daily', time: '09:00' },
+                destination: destination || activeDeployMethod || 'relay',
+                syncFirst: true,
+              },
             });
           }}
           onChanged={() => void refreshStudioData()}

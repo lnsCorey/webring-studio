@@ -1244,7 +1244,7 @@ export class SitePublisher {
         alreadyClaimed: Boolean(data.alreadyClaimed),
         handle: String(data.handle || handle),
         did: String(data.did || ''),
-        siteUrl: String(data.siteUrl || `${base}/~${handle}`),
+        siteUrl: String(data.siteUrl || `${base}/${handle}`),
         quotaBytes: Number(data.quotaBytes || 0),
         usedBytes: Number(data.usedBytes || 0),
       };
@@ -1274,15 +1274,34 @@ export class SitePublisher {
       };
     }
 
-    const genResult = this.generator.generateToDirectory(stagingDir);
     const db = this.generator.database;
-    const files = hashStagedFiles(stagingDir);
+    const siteUrl = `${base}/${handle}`;
+    // Auto-migrate any legacy `/~handle` Site URL saved before `~` was removed from relay URLs
+    const currentSiteUrl = (db.getProfile().siteUrl || '').trim().replace(/\/+$/, '');
+    if (currentSiteUrl.toLowerCase() === `${base}/~${handle}`.toLowerCase()) {
+      db.updateProfile({ siteUrl });
+    }
+    const genResult = this.generator.generateToDirectory(stagingDir);
+    const allStagedFiles = hashStagedFiles(stagingDir);
+    // Community Relays serve static web assets + /.well-known/did.json only; skip Apache/GitHub-only
+    // files (.htaccess, .nojekyll, CNAME, or any other dotfile) that relays intentionally reject.
+    const files = new Map<string, string>();
+    for (const [relPath, hash] of allStagedFiles) {
+      const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (normalized === 'CNAME') continue;
+      const segments = normalized.split('/');
+      const hasDisallowedDotfile = segments.some((seg, idx) => {
+        if (!seg.startsWith('.')) return false;
+        return !(idx === 0 && seg === '.well-known' && segments.length === 2 && segments[1] === 'did.json');
+      });
+      if (hasDisallowedDotfile) continue;
+      files.set(normalized, hash);
+    }
     const destinationKey = `relay:${base}|${handle}`;
     const ledger = db.getPublishLedger(destinationKey);
     const plan = planSync(files, ledger, []);
     const toUpload = plan.upload;
     const toRemove = plan.remove;
-    const siteUrl = `${base}/~${handle}`;
 
     if (toUpload.length === 0 && toRemove.length === 0) {
       this.generator.recordPublished(genResult.bundle);
@@ -1432,7 +1451,7 @@ export class SitePublisher {
         success: true,
         method: 'relay',
         removedFiles: Number(data.deleted ?? deletePaths.length),
-        message: `Removed ${Number(data.deleted ?? deletePaths.length)} file(s) from Community Relay (${base}/~${handle}).`,
+        message: `Removed ${Number(data.deleted ?? deletePaths.length)} file(s) from Community Relay (${base}/${handle}).`,
       };
     } catch (err: unknown) {
       return {

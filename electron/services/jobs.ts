@@ -99,7 +99,7 @@ export async function publishTo(
         destination === 'github'
           ? `${(ps.githubOwner || '').trim()}/${(ps.githubRepo || '').trim()} (${(ps.githubBranch || 'gh-pages').trim()})`
           : destination === 'relay'
-            ? `${(ps.relayUrl || '').trim().replace(/\/+$/, '')}/~${(ps.relayHandle || '').trim()}`
+            ? `${(ps.relayUrl || '').trim().replace(/\/+$/, '')}/${(ps.relayHandle || '').trim()}`
             : `${ps.protocol || 'sftp'}://${(ps.host || '').trim()}${(ps.remotePath || '/').trim()}`;
       ctx.db.updateProfile({
         publishSettings: {

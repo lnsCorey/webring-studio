@@ -139,8 +139,8 @@ describe('Phase D: Community Relay Hosting (Zero-Trust Dumb Static Storage)', ()
         return jsonResponse(201, {
           ok: true,
           handle: body.handle,
-          did: `did:web:relay.example.com:~${body.handle}`,
-          siteUrl: `${relayUrl}/~${body.handle}`,
+          did: `did:web:relay.example.com:${body.handle}`,
+          siteUrl: `${relayUrl}/${body.handle}`,
           quotaBytes: 52428800,
           usedBytes: 0,
         });
@@ -199,7 +199,7 @@ describe('Phase D: Community Relay Hosting (Zero-Trust Dumb Static Storage)', ()
     // 2. Claim
     const claim = await publisher.claimRelaySlot({ relayUrl, handle: 'alex' });
     expect(claim.ok).toBe(true);
-    expect(claim.siteUrl).toBe(`${relayUrl}/~alex`);
+    expect(claim.siteUrl).toBe(`${relayUrl}/alex`);
 
     db.updateProfile({
       displayName: 'Alex',
@@ -216,6 +216,9 @@ describe('Phase D: Community Relay Hosting (Zero-Trust Dumb Static Storage)', ()
     expect(pub1.filesPublished).toBeGreaterThan(0);
     expect(hostedFiles.has('index.html')).toBe(true);
     expect(hostedFiles.has('.well-known/did.json')).toBe(true);
+    expect(hostedFiles.has('.htaccess')).toBe(false);
+    expect(hostedFiles.has('.nojekyll')).toBe(false);
+    expect(hostedFiles.has('CNAME')).toBe(false);
     const callsAfterFirst = uploadCalls;
 
     // 4. Second publish with no changes skips network upload

@@ -5,13 +5,16 @@ import {
   ArrowRight,
   CheckCircle2,
   Circle,
+  Cloud,
   Copy,
   ExternalLink,
   Globe,
+  Info,
   KeyRound,
   Laptop,
   Loader2,
   RefreshCw,
+  Server,
   UploadCloud,
   Users,
   Wand2,
@@ -21,6 +24,7 @@ import {
   ConfigureSiteResult,
   githubPagesSiteUrl,
   LiveSiteCheck,
+  SetupDeployMethod,
   SetupStatus,
   SetupStepId,
 } from '../shared/setup';
@@ -40,6 +44,27 @@ export interface SetupApi {
   setupCheckLive: () => Promise<LiveSiteCheck>;
   setupDismiss: (dismissed: boolean) => Promise<unknown>;
   openExternal: (url: string) => Promise<unknown>;
+  probeRelay?: (relayUrl: string) => Promise<{
+    ok: boolean;
+    baseUrl?: string;
+    requireInviteCode?: boolean;
+    maxSlotBytes?: number;
+    maxSlots?: number;
+    slotCount?: number;
+    message?: string;
+  }>;
+  claimRelaySlot?: (params: {
+    relayUrl: string;
+    handle: string;
+    inviteCode?: string;
+  }) => Promise<{
+    ok: boolean;
+    alreadyClaimed?: boolean;
+    handle?: string;
+    did?: string;
+    siteUrl?: string;
+    message?: string;
+  }>;
 }
 
 type Screen = 'welcome' | SetupStepId | 'next';
@@ -90,8 +115,8 @@ function HowItWorksDiagram() {
           <Globe className="w-4 h-4" /> Your public site
         </div>
         <p className="text-slate-400 leading-relaxed">
-          Plain web pages and signed files, hosted free on GitHub Pages. Anyone can visit, and friends' copies of
-          Studio read it.
+          Plain web pages and signed files, hosted on a Community Relay, free on GitHub Pages, or your own web host.
+          Anyone can visit, and friends&apos; copies of Studio read it.
         </p>
       </div>
     </div>
@@ -99,15 +124,35 @@ function HowItWorksDiagram() {
 }
 
 /**
- * The first-run setup wizard: from a new persona to a live, verified site on GitHub Pages, with
- * short explanations of how Studio works along the way. Progress comes from the engine, so the
- * wizard can be closed and resumed, and agrees with the MCP tools and with manual setup.
+ * The first-run setup wizard: from a new persona to a live, verified site using Community Relay
+ * (Easy), GitHub Pages (Intermediate), or a Personal Web Host (Advanced).
  */
 export function SetupWizard(props: {
   api: SetupApi;
   profile: { displayName: string; bio: string; siteUrl: string };
+  initialPublishSettings?: {
+    deployMethod?: SetupDeployMethod;
+    relayUrl?: string;
+    relayHandle?: string;
+    relayInviteCode?: string;
+    protocol?: 'sftp' | 'ftp';
+    host?: string;
+    port?: number;
+    username?: string;
+    remotePath?: string;
+  };
   onSaveProfile: (changes: { displayName: string; bio: string }) => Promise<void>;
-  onEnableSchedule: () => Promise<void>;
+  onSelectDeployMethod?: (method: SetupDeployMethod) => Promise<void>;
+  onSaveRemoteHost?: (settings: {
+    siteUrl: string;
+    protocol: 'sftp' | 'ftp';
+    host: string;
+    port: number;
+    username: string;
+    password?: string;
+    remotePath: string;
+  }) => Promise<void>;
+  onEnableSchedule: (destination?: SetupDeployMethod) => Promise<void>;
   onChanged: () => void;
   onClose: () => void;
 }) {
@@ -116,6 +161,36 @@ export function SetupWizard(props: {
   const [screen, setScreen] = useState<Screen>('welcome');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // Publishing mode (defaults to Relay — Easy)
+  const [selectedMode, setSelectedMode] = useState<SetupDeployMethod>(
+    props.initialPublishSettings?.deployMethod || 'relay'
+  );
+
+  // Community Relay (Easy)
+  const [relayUrl, setRelayUrl] = useState(props.initialPublishSettings?.relayUrl || '');
+  const [relayHandle, setRelayHandle] = useState(props.initialPublishSettings?.relayHandle || '');
+  const [relayInviteCode, setRelayInviteCode] = useState(props.initialPublishSettings?.relayInviteCode || '');
+  const [relayProbe, setRelayProbe] = useState<{
+    ok: boolean;
+    baseUrl?: string;
+    requireInviteCode?: boolean;
+    maxSlotBytes?: number;
+    message?: string;
+  } | null>(null);
+
+  // Personal Web Host (Advanced)
+  const [remoteSiteUrl, setRemoteSiteUrl] = useState(
+    props.profile.siteUrl && !props.profile.siteUrl.includes('example.com') ? props.profile.siteUrl : ''
+  );
+  const [remoteProtocol, setRemoteProtocol] = useState<'sftp' | 'ftp'>(
+    props.initialPublishSettings?.protocol || 'sftp'
+  );
+  const [remoteHost, setRemoteHost] = useState(props.initialPublishSettings?.host || '');
+  const [remotePort, setRemotePort] = useState(String(props.initialPublishSettings?.port || 22));
+  const [remoteUser, setRemoteUser] = useState(props.initialPublishSettings?.username || '');
+  const [remotePass, setRemotePass] = useState('');
+  const [remotePath, setRemotePath] = useState(props.initialPublishSettings?.remotePath || '/public_html');
 
   // Profile
   const [name, setName] = useState(props.profile.displayName === 'Your Name' ? '' : props.profile.displayName);
@@ -145,6 +220,9 @@ export function SetupWizard(props: {
   const refresh = async (checkGitHub = false) => {
     const next = await api.getSetupStatus({ checkGitHub });
     setStatus(next);
+    if (next.deployMethod) {
+      setSelectedMode(next.deployMethod);
+    }
     return next;
   };
 
@@ -166,8 +244,16 @@ export function SetupWizard(props: {
     setError('');
     setScreen(next);
   };
-  const advance = () => go(SCREENS[Math.min(SCREENS.length - 1, SCREENS.indexOf(screen) + 1)]);
-  const back = () => go(SCREENS[Math.max(0, SCREENS.indexOf(screen) - 1)]);
+  const activeScreens: Screen[] =
+    selectedMode === 'github' ? SCREENS : SCREENS.filter((s) => s !== 'site');
+  const advance = () => {
+    const idx = activeScreens.indexOf(screen);
+    go(activeScreens[Math.min(activeScreens.length - 1, Math.max(0, idx) + 1)]);
+  };
+  const back = () => {
+    const idx = activeScreens.indexOf(screen);
+    go(activeScreens[Math.max(0, (idx === -1 ? 1 : idx) - 1)]);
+  };
   const stepState = (id: SetupStepId) => status?.steps.find((s) => s.id === id)?.state || 'todo';
   const stepDetail = (id: SetupStepId) => status?.steps.find((s) => s.id === id)?.detail || '';
 
@@ -307,23 +393,93 @@ export function SetupWizard(props: {
 
   const enableSchedule = () =>
     run(async () => {
-      await props.onEnableSchedule();
+      await props.onEnableSchedule(selectedMode);
       setScheduleOn(true);
     });
 
-  const progress = (['profile', 'github', 'site', 'published', 'live'] as SetupStepId[]).map((id) => (
-    <button
-      key={id}
-      type="button"
-      onClick={() => go(id)}
-      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
-        screen === id ? 'bg-indigo-600/30 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'
-      }`}
-    >
-      <StepIcon state={stepState(id)} />
-      {STEP_LABELS[id]}
-    </button>
-  ));
+  const handleChooseMode = (mode: SetupDeployMethod) =>
+    run(async () => {
+      setSelectedMode(mode);
+      if (props.onSelectDeployMethod) {
+        await props.onSelectDeployMethod(mode);
+        await refresh(mode === 'github');
+      }
+    });
+
+  const handleProbeRelay = () =>
+    run(async () => {
+      if (!api.probeRelay) return;
+      const url = relayUrl.trim();
+      if (!url) throw new Error('Enter a Webring Hub URL first.');
+      const res = await api.probeRelay(url);
+      setRelayProbe(res);
+      if (!res.ok) throw new Error(res.message || 'Community Relay is not enabled on that Hub.');
+    });
+
+  const handleClaimRelay = () =>
+    run(async () => {
+      if (!api.claimRelaySlot) throw new Error('Community Relay API unavailable.');
+      const url = relayUrl.trim();
+      const handle = relayHandle.trim().toLowerCase().replace(/^~+/, '');
+      if (!url || !handle) throw new Error('Enter both a Webring Hub URL and your desired handle.');
+      const res = await api.claimRelaySlot({
+        relayUrl: url,
+        handle,
+        inviteCode: relayInviteCode.trim() || undefined,
+      });
+      if (!res.ok) throw new Error(res.message || 'Could not claim Community Relay slot.');
+      props.onChanged();
+      await refresh(false);
+      go('published');
+    });
+
+  const handleSaveRemoteHost = () =>
+    run(async () => {
+      if (!props.onSaveRemoteHost) throw new Error('Web Host configuration handler unavailable.');
+      if (!remoteSiteUrl.trim() || !/^https?:\/\//i.test(remoteSiteUrl.trim())) {
+        throw new Error('Enter your site’s public URL (starting with https://).');
+      }
+      if (!remoteHost.trim() || !remoteUser.trim()) {
+        throw new Error('Enter both your SFTP/FTP host and username.');
+      }
+      await props.onSaveRemoteHost({
+        siteUrl: remoteSiteUrl.trim().replace(/\/+$/, ''),
+        protocol: remoteProtocol,
+        host: remoteHost.trim(),
+        port: Number(remotePort) || (remoteProtocol === 'ftp' ? 21 : 22),
+        username: remoteUser.trim(),
+        ...(remotePass ? { password: remotePass } : {}),
+        remotePath: remotePath.trim() || '/public_html',
+      });
+      props.onChanged();
+      await refresh(false);
+      go('published');
+    });
+
+  const dynamicStepLabel = (id: SetupStepId): string => {
+    if (id === 'github') {
+      if (selectedMode === 'relay') return 'Relay';
+      if (selectedMode === 'remote') return 'Web Host';
+      return 'GitHub';
+    }
+    return STEP_LABELS[id];
+  };
+
+  const progress = (['profile', 'github', 'site', 'published', 'live'] as SetupStepId[])
+    .filter((id) => !(id === 'site' && selectedMode !== 'github'))
+    .map((id) => (
+      <button
+        key={id}
+        type="button"
+        onClick={() => go(id)}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+          screen === id ? 'bg-indigo-600/30 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+        }`}
+      >
+        <StepIcon state={stepState(id)} />
+        {dynamicStepLabel(id)}
+      </button>
+    ));
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
@@ -362,8 +518,9 @@ export function SetupWizard(props: {
                   sites into your feed. There's no central server: sites read each other's public files.
                 </li>
                 <li>
-                  Your site lives on <strong>GitHub Pages</strong>, a free host. You'll need a free GitHub account;
-                  Studio does the rest.
+                  Choose how to host your site: <strong>Community Relay (Easy)</strong> on a friend&apos;s Webring
+                  Hub, free on <strong>GitHub Pages (Intermediate)</strong>, or your own{' '}
+                  <strong>Personal Web Host (Advanced)</strong>. You can switch hosts anytime.
                 </li>
               </ul>
             </>
@@ -391,12 +548,290 @@ export function SetupWizard(props: {
 
           {screen === 'github' && (
             <>
-              <h3 className="text-lg font-semibold">Connect your GitHub account</h3>
-              <p className="text-sm text-slate-400">
-                Studio uses GitHub to host your site for free. It will only create and update the repository that holds
-                your public site. Your sign-in is kept in your computer's keychain and is never published.
-              </p>
-              {stepState('github') === 'done' && status?.githubLogin ? (
+              <div className="space-y-1">
+                <h3 className="text-lg font-semibold">Choose how to publish your site</h3>
+                <p className="text-sm text-slate-400">
+                  Your signing key and database always stay on your computer — pick the hosting option that fits best.
+                </p>
+              </div>
+
+              {/* 3-Mode Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleChooseMode('relay')}
+                  className={`text-left p-3.5 rounded-2xl border transition space-y-1.5 ${
+                    selectedMode === 'relay'
+                      ? 'bg-emerald-500/10 border-emerald-400/70 ring-1 ring-emerald-400/30'
+                      : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-xs text-white flex items-center gap-1.5">
+                      <Cloud className="w-4 h-4 text-emerald-400 shrink-0" /> Relay
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+                      Easy
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    One-click zero-trust hosting on a Webring Hub. No GitHub or server setup needed.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleChooseMode('github')}
+                  className={`text-left p-3.5 rounded-2xl border transition space-y-1.5 ${
+                    selectedMode === 'github'
+                      ? 'bg-indigo-500/10 border-indigo-400/70 ring-1 ring-indigo-400/30'
+                      : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-xs text-white flex items-center gap-1.5">
+                      <Globe className="w-4 h-4 text-indigo-400 shrink-0" /> GitHub Pages
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
+                      Intermediate
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Free static hosting on your own GitHub account (<code>you.github.io</code>).
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleChooseMode('remote')}
+                  className={`text-left p-3.5 rounded-2xl border transition space-y-1.5 ${
+                    selectedMode === 'remote'
+                      ? 'bg-amber-500/10 border-amber-400/70 ring-1 ring-amber-400/30'
+                      : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-xs text-white flex items-center gap-1.5">
+                      <Server className="w-4 h-4 text-amber-400 shrink-0" /> Personal Webhost
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">
+                      Advanced
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Direct SFTP / FTP upload to your own web host and custom domain.
+                  </p>
+                </button>
+              </div>
+
+              {/* Mode 1: Community Relay (Easy — Default) */}
+              {selectedMode === 'relay' && (
+                <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3.5">
+                  <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-100 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Note:</strong> You will need access to a <strong>Webring Hub</strong> that has the
+                      Community Relay extension enabled (ask your friend or Hub operator for the Hub URL and an
+                      invite code if required). Don&apos;t have a Hub yet? Choose{' '}
+                      <button
+                        type="button"
+                        onClick={() => handleChooseMode('github')}
+                        className="underline text-sky-200 hover:text-white font-semibold"
+                      >
+                        GitHub Pages
+                      </button>{' '}
+                      above instead.
+                    </span>
+                  </div>
+
+                  {stepState('github') === 'done' && status?.relayUrl && status?.relayHandle && (
+                    <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      Connected to{' '}
+                      <code>
+                        {status.relayUrl.replace(/\/+$/, '')}/{status.relayHandle}
+                      </code>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block text-xs text-slate-400">
+                      Webring Hub URL
+                      <input
+                        type="url"
+                        className={`${fieldClass} mt-1`}
+                        value={relayUrl}
+                        onChange={(e) => setRelayUrl(e.target.value)}
+                        placeholder="https://hub.example.com"
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Your handle (3–32 letters/numbers/hyphens)
+                      <input
+                        type="text"
+                        className={`${fieldClass} mt-1 font-mono`}
+                        value={relayHandle}
+                        onChange={(e) =>
+                          setRelayHandle(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))
+                        }
+                        placeholder="alex"
+                      />
+                    </label>
+                  </div>
+
+                  {relayUrl.trim() && relayHandle.trim() && (
+                    <div className="text-[11px] text-slate-400">
+                      Your site address will be:{' '}
+                      <code className="text-emerald-300">
+                        {relayUrl.trim().replace(/\/+$/, '')}/{relayHandle.trim()}
+                      </code>
+                    </div>
+                  )}
+
+                  <label className="block text-xs text-slate-400">
+                    Invite code {relayProbe?.requireInviteCode ? '(required by this Hub)' : '(optional — if required by Hub)'}
+                    <input
+                      type="text"
+                      className={`${fieldClass} mt-1 font-mono`}
+                      value={relayInviteCode}
+                      onChange={(e) => setRelayInviteCode(e.target.value)}
+                      placeholder="Optional invite code…"
+                    />
+                  </label>
+
+                  {relayProbe?.ok && (
+                    <div className="text-xs text-emerald-300">
+                      ✓ Relay online at <code>{relayProbe.baseUrl}</code>
+                      {relayProbe.requireInviteCode ? ' · Invite code required' : ' · Open signup'}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      className={secondaryButton}
+                      disabled={busy || !relayUrl.trim()}
+                      onClick={handleProbeRelay}
+                    >
+                      Check Relay
+                    </button>
+                    <button
+                      type="button"
+                      className={primaryButton}
+                      disabled={busy || !relayUrl.trim() || !relayHandle.trim()}
+                      onClick={handleClaimRelay}
+                    >
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
+                      Claim &amp; Connect Slot
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mode 3: Personal Web Host (Advanced) */}
+              {selectedMode === 'remote' && (
+                <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3">
+                  <p className="text-xs text-slate-400">
+                    Enter your SFTP/FTP server details and public domain. Your password is sealed in this computer&apos;s
+                    OS keychain and never published.
+                  </p>
+                  <label className="block text-xs text-slate-400">
+                    Public Site URL
+                    <input
+                      type="url"
+                      className={`${fieldClass} mt-1`}
+                      value={remoteSiteUrl}
+                      onChange={(e) => setRemoteSiteUrl(e.target.value)}
+                      placeholder="https://yourdomain.com"
+                    />
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="block text-xs text-slate-400">
+                      Protocol
+                      <select
+                        className={`${fieldClass} mt-1`}
+                        value={remoteProtocol}
+                        onChange={(e) => {
+                          const p = e.target.value === 'ftp' ? 'ftp' : 'sftp';
+                          setRemoteProtocol(p);
+                          if (remotePort === '22' || remotePort === '21') setRemotePort(p === 'ftp' ? '21' : '22');
+                        }}
+                      >
+                        <option value="sftp">SFTP (Recommended)</option>
+                        <option value="ftp">FTP</option>
+                      </select>
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Host
+                      <input
+                        type="text"
+                        className={`${fieldClass} mt-1`}
+                        value={remoteHost}
+                        onChange={(e) => setRemoteHost(e.target.value)}
+                        placeholder="sftp.yourdomain.com"
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Port
+                      <input
+                        type="number"
+                        className={`${fieldClass} mt-1`}
+                        value={remotePort}
+                        onChange={(e) => setRemotePort(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="block text-xs text-slate-400">
+                      Username
+                      <input
+                        type="text"
+                        className={`${fieldClass} mt-1`}
+                        value={remoteUser}
+                        onChange={(e) => setRemoteUser(e.target.value)}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Password (or configure SSH key later)
+                      <input
+                        type="password"
+                        className={`${fieldClass} mt-1`}
+                        value={remotePass}
+                        onChange={(e) => setRemotePass(e.target.value)}
+                        placeholder="••••••••"
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Remote Path
+                      <input
+                        type="text"
+                        className={`${fieldClass} mt-1 font-mono`}
+                        value={remotePath}
+                        onChange={(e) => setRemotePath(e.target.value)}
+                        placeholder="/public_html"
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    className={primaryButton}
+                    disabled={busy || !remoteSiteUrl.trim() || !remoteHost.trim() || !remoteUser.trim()}
+                    onClick={handleSaveRemoteHost}
+                  >
+                    {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Server className="w-4 h-4" />}
+                    Save Web Host &amp; Continue
+                  </button>
+                </div>
+              )}
+
+              {/* Mode 2: GitHub Pages (Intermediate) */}
+              {selectedMode === 'github' && (
+                <>
+                  <p className="text-sm text-slate-400">
+                    Studio uses GitHub to host your site for free. It will only create and update the repository that holds
+                    your public site. Your sign-in is kept in your computer&apos;s keychain and is never published.
+                  </p>
+                  {stepState('github') === 'done' && status?.githubLogin ? (
                 <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-sm text-emerald-200 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4" /> Signed in as <strong>{status.githubLogin}</strong>.
                 </div>
@@ -487,6 +922,8 @@ export function SetupWizard(props: {
                   </div>
                 </div>
               )}
+                </>
+              )}
             </>
           )}
 
@@ -550,8 +987,13 @@ export function SetupWizard(props: {
             <>
               <h3 className="text-lg font-semibold">Publish your site</h3>
               <p className="text-sm text-slate-400">
-                Studio builds your site from what's on your computer, signs it with your key, and uploads it to GitHub.
-                Later, only what changed is uploaded. Publish again whenever you want your changes to go public.
+                Studio builds your site from what&apos;s on your computer, signs it with your key, and uploads it to{' '}
+                {selectedMode === 'relay'
+                  ? 'your Community Relay'
+                  : selectedMode === 'remote'
+                    ? 'your Personal Web Host'
+                    : 'GitHub Pages'}
+                . Later, only what changed is uploaded. Publish again whenever you want your changes to go public.
               </p>
               {stepState('published') === 'done' && !publishMessage && (
                 <p className="text-sm text-emerald-300 flex items-center gap-2">
@@ -571,8 +1013,9 @@ export function SetupWizard(props: {
             <>
               <h3 className="text-lg font-semibold">Going live</h3>
               <p className="text-sm text-slate-400">
-                GitHub usually takes a minute or two to put a new site online, and may show the previous version for up
-                to 10 minutes after later publishes. Studio checks that your site is reachable and signed with your key.
+                {selectedMode === 'github'
+                  ? 'GitHub usually takes a minute or two to put a new site online, and may show the previous version for up to 10 minutes after later publishes. Studio checks that your site is reachable and signed with your key.'
+                  : 'Studio checks that your site is reachable right away and signed with your Ed25519 key.'}
               </p>
               <div
                 className={`p-4 rounded-2xl border text-sm flex items-start gap-2 ${
