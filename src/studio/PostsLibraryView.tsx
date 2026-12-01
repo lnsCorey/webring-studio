@@ -54,9 +54,15 @@ export interface PostsLibraryViewProps {
   blueskyHandle?: string;
   crossPostBluesky?: boolean;
   setCrossPostBluesky?: (v: boolean) => void;
+  apConnected?: boolean;
+  apHandle?: string;
+  apFollowerCount?: number;
+  crossPostAp?: boolean;
+  setCrossPostAp?: (v: boolean) => void;
   syndications?: FederatedSyndicationView[];
   federatedReplies?: FederatedReplyView[];
   onCrossPostToBluesky?: (itemId: string) => Promise<void>;
+  onCrossPostToActivityPub?: (itemId: string) => Promise<void>;
   onOpenExternal?: (url: string) => void;
 }
 
@@ -125,9 +131,15 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
     blueskyHandle,
     crossPostBluesky,
     setCrossPostBluesky,
+    apConnected,
+    apHandle,
+    apFollowerCount = 0,
+    crossPostAp,
+    setCrossPostAp,
     syndications = [],
     federatedReplies = [],
     onCrossPostToBluesky,
+    onCrossPostToActivityPub,
     onOpenExternal,
   } = props;
 
@@ -136,6 +148,13 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
     const map = new Map<string, FederatedSyndicationView>();
     for (const s of syndications) {
       if (s.network === 'bluesky' && s.externalUri) map.set(s.itemId, s);
+    }
+    return map;
+  }, [syndications]);
+  const apSyndicationByItem = useMemo(() => {
+    const map = new Map<string, FederatedSyndicationView>();
+    for (const s of syndications) {
+      if (s.network === 'activitypub' && s.externalUri) map.set(s.itemId, s);
     }
     return map;
   }, [syndications]);
@@ -400,6 +419,40 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                             title="Cross-post to Bluesky"
                           >
                             {crossPostingId === item.id ? '🦋…' : '🦋 +'}
+                          </button>
+                        );
+                      }
+                      return null;
+                    })()}
+                    {(() => {
+                      const apSyn = apSyndicationByItem.get(item.id);
+                      if (apSyn) {
+                        return (
+                          <span
+                            className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[10px] font-semibold shrink-0"
+                            title="Delivered to Fediverse followers"
+                          >
+                            🐘 ✓
+                          </span>
+                        );
+                      }
+                      if (apConnected && onCrossPostToActivityPub) {
+                        return (
+                          <button
+                            type="button"
+                            disabled={crossPostingId === `ap:${item.id}`}
+                            onClick={async () => {
+                              setCrossPostingId(`ap:${item.id}`);
+                              try {
+                                await onCrossPostToActivityPub(item.id);
+                              } finally {
+                                setCrossPostingId(null);
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded-full bg-slate-800 hover:bg-indigo-600/30 border border-slate-700 text-slate-300 hover:text-indigo-200 text-[10px] font-semibold shrink-0 disabled:opacity-50"
+                            title="Deliver signed ActivityPub Note to Fediverse followers"
+                          >
+                            {crossPostingId === `ap:${item.id}` ? '🐘…' : '🐘 +'}
                           </button>
                         );
                       }
@@ -847,22 +900,40 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                 </>
               )}
 
-              {blueskyConnected && setCrossPostBluesky && (
-                <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-1.5">
-                  <label className="flex items-center justify-between gap-2 text-xs text-sky-100 cursor-pointer">
-                    <span className="flex items-center gap-2 font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(crossPostBluesky)}
-                        onChange={(e) => setCrossPostBluesky(e.target.checked)}
-                        className="accent-sky-500"
-                      />
-                      🦋 Also share to Bluesky {blueskyHandle ? `(@${blueskyHandle})` : ''}
-                    </span>
-                    <span className="text-[10px] text-sky-300/80">
-                      Direct XRPC · auto-trimmed to 300 chars + canonical link
-                    </span>
-                  </label>
+              {((blueskyConnected && setCrossPostBluesky) || (apConnected && setCrossPostAp)) && (
+                <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-2">
+                  {blueskyConnected && setCrossPostBluesky && (
+                    <label className="flex items-center justify-between gap-2 text-xs text-sky-100 cursor-pointer">
+                      <span className="flex items-center gap-2 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(crossPostBluesky)}
+                          onChange={(e) => setCrossPostBluesky(e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        🦋 Also share to Bluesky {blueskyHandle ? `(@${blueskyHandle})` : ''}
+                      </span>
+                      <span className="text-[10px] text-sky-300/80">
+                        Direct XRPC · auto-trimmed to 300 chars + canonical link
+                      </span>
+                    </label>
+                  )}
+                  {apConnected && setCrossPostAp && (
+                    <label className="flex items-center justify-between gap-2 text-xs text-indigo-100 cursor-pointer">
+                      <span className="flex items-center gap-2 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(crossPostAp)}
+                          onChange={(e) => setCrossPostAp(e.target.checked)}
+                          className="accent-indigo-500"
+                        />
+                        🐘 Also share to Fediverse {apHandle ? `(@${apHandle})` : ''}
+                      </span>
+                      <span className="text-[10px] text-indigo-300/80">
+                        Client-signed ActivityPub ({apFollowerCount} follower{apFollowerCount === 1 ? '' : 's'})
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
 

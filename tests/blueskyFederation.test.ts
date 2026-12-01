@@ -138,6 +138,12 @@ describe('Phase E1: Client-Side Bluesky (ATProto) Federation', () => {
         });
       }
 
+      if (url.endsWith('/xrpc/com.atproto.repo.deleteRecord')) {
+        expect(body.collection).toBe('app.bsky.feed.post');
+        expect(body.rkey).toBe('root1');
+        return jsonRes(200, {});
+      }
+
       return jsonRes(404, { error: 'NotFound' });
     });
 
@@ -173,6 +179,9 @@ describe('Phase E1: Client-Side Bluesky (ATProto) Federation', () => {
     });
     expect(replyRes.ok).toBe(true);
     expect(replyRes.uri).toBe('at://did:plc:alex123/app.bsky.feed.post/reply99');
+
+    const delRes = await bridge.deletePost(creds, cross.uri!);
+    expect(delRes.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalled();
   });
 
@@ -228,6 +237,10 @@ describe('Phase E1: Client-Side Bluesky (ATProto) Federation', () => {
       },
     ]);
     expect(db.getFederatedReplies('item-1')).toHaveLength(1);
+
+    db.deleteFederatedDataForItem('item-1');
+    expect(db.getFederatedSyndications('item-1')).toHaveLength(0);
+    expect(db.getFederatedReplies('item-1')).toHaveLength(0);
 
     db.clearBlueskyFederationSettings();
     expect(db.getBlueskyFederationSettings().hasAppPassword).toBe(false);

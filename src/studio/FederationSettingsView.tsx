@@ -21,6 +21,24 @@ export interface BlueskySettingsView {
   hasAppPassword: boolean;
 }
 
+export interface ActivityPubSettingsView {
+  enabled: boolean;
+  handle: string;
+  mailboxHubUrl: string;
+  inboxUrl: string;
+  defaultCrossPost: boolean;
+  rsaPublicKeyPem: string;
+  hasRsaPrivateKey: boolean;
+}
+
+export interface ActivityPubFollowerView {
+  actorId: string;
+  inboxUrl: string;
+  handle: string;
+  displayName: string;
+  followedAt: string;
+}
+
 export interface FederatedSyndicationView {
   itemId: string;
   network: 'bluesky' | 'activitypub';
@@ -49,6 +67,8 @@ export interface FederatedReplyView {
 
 export interface FederationSettingsViewProps {
   settings: BlueskySettingsView;
+  apSettings: ActivityPubSettingsView;
+  apFollowers: ActivityPubFollowerView[];
   syndications: FederatedSyndicationView[];
   replies: FederatedReplyView[];
   onSave: (patch: {
@@ -76,12 +96,28 @@ export interface FederationSettingsViewProps {
     parentUri: string;
     parentCid: string;
   }) => Promise<boolean>;
+  onSaveAp: (patch: {
+    enabled?: boolean;
+    handle?: string;
+    mailboxHubUrl?: string;
+    defaultCrossPost?: boolean;
+  }) => Promise<void>;
+  onRegisterApMailbox: (params: { mailboxHubUrl: string; handle: string }) => Promise<{
+    ok: boolean;
+    inboxUrl?: string;
+    message: string;
+  }>;
+  onClearAp: () => Promise<void>;
+  onPullApMailbox: () => Promise<{ ok: boolean; processed: number; newFollowers: number; newReplies: number; error?: string }>;
+  onReplyToActivityPub: (params: { itemId: string; text: string; inReplyTo: string }) => Promise<boolean>;
 }
 
 const MASKED_PASS_PLACEHOLDER = '••••••••••••';
 
 export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
   settings,
+  apSettings,
+  apFollowers,
   syndications,
   replies,
   onSave,
@@ -90,18 +126,28 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
   onPullReplies,
   onOpenExternal,
   onReplyToBluesky,
+  onSaveAp,
+  onRegisterApMailbox,
+  onClearAp,
+  onPullApMailbox,
+  onReplyToActivityPub,
 }) => {
   const [handle, setHandle] = useState(settings.handle || '');
   const [pdsUrl, setPdsUrl] = useState(settings.pdsUrl || 'https://bsky.social');
   const [appPassword, setAppPassword] = useState(settings.hasAppPassword ? MASKED_PASS_PLACEHOLDER : '');
   const [defaultCrossPost, setDefaultCrossPost] = useState(settings.defaultCrossPost);
   const [pullRepliesOnSync, setPullRepliesOnSync] = useState(settings.pullRepliesOnSync);
+  // ActivityPub (Phase E2)
+  const [apHandle, setApHandle] = useState(apSettings.handle || '');
+  const [apHubUrl, setApHubUrl] = useState(apSettings.mailboxHubUrl || '');
+  const [apDefaultCrossPost, setApDefaultCrossPost] = useState(apSettings.defaultCrossPost);
   const [busy, setBusy] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
 
   const isConnected = settings.enabled && settings.hasAppPassword && Boolean(settings.handle);
+  const isApConnected = apSettings.enabled && apSettings.hasRsaPrivateKey && Boolean(apSettings.inboxUrl);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,19 +220,98 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
     if (!replyDraft.trim()) return;
     setBusy(`reply:${rep.id}`);
     try {
-      const ok = await onReplyToBluesky({
-        itemId: rep.itemId,
-        text: replyDraft.trim(),
-        rootUri: rep.rootUri,
-        rootCid: rep.rootCid,
-        parentUri: rep.externalUri,
-        parentCid: rep.externalCid,
-      });
+      const ok =
+        rep.network === 'activitypub'
+          ? await onReplyToActivityPub({
+              itemId: rep.itemId,
+              text: replyDraft.trim(),
+              inReplyTo: rep.externalUri,
+            })
+          : await onReplyToBluesky({
+              itemId: rep.itemId,
+              text: replyDraft.trim(),
+              rootUri: rep.rootUri,
+              rootCid: rep.rootCid,
+              parentUri: rep.externalUri,
+              parentCid: rep.externalCid,
+            });
       if (ok) {
         setReplyDraft('');
         setReplyTargetId(null);
-        setStatusNotice({ kind: 'ok', text: `Sent reply to @${rep.authorHandle} on Bluesky.` });
+        setStatusNotice({
+          kind: 'ok',
+          text: `Sent reply to @${rep.authorHandle} on ${rep.network === 'activitypub' ? 'Fediverse' : 'Bluesky'}.`,
+        });
       }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRegisterAp = async () => {
+    setBusy('ap-register');
+    setStatusNotice(null);
+    try {
+      const res = await onRegisterApMailbox({
+        mailboxHubUrl: apHubUrl.trim(),
+        handle: apHandle.trim().toLowerCase().replace(/[^a-z0-9-]/g, ''),
+      });
+      setStatusNotice({ kind: res.ok ? 'ok' : 'error', text: res.message });
+    } catch (err) {
+      setStatusNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSaveAp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('ap-save');
+    setStatusNotice(null);
+    try {
+      await onSaveAp({
+        enabled: true,
+        handle: apHandle.trim().toLowerCase().replace(/[^a-z0-9-]/g, ''),
+        mailboxHubUrl: apHubUrl.trim().replace(/\/+$/, ''),
+        defaultCrossPost: apDefaultCrossPost,
+      });
+      setStatusNotice({
+        kind: 'ok',
+        text: 'ActivityPub settings saved (RSA-2048 HTTP-Signature keypair sealed in OS keychain). Re-publish your site to update api/actor.json.',
+      });
+    } catch (err) {
+      setStatusNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePullAp = async () => {
+    setBusy('ap-pull');
+    setStatusNotice(null);
+    try {
+      const res = await onPullApMailbox();
+      setStatusNotice({
+        kind: res.ok ? 'ok' : 'error',
+        text: res.ok
+          ? `Pulled ${res.processed} envelope(s) from Passive Mailbox (${res.newFollowers} new follower(s), ${res.newReplies} reply/replies).`
+          : res.error || 'Mailbox pull failed.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDisconnectAp = async () => {
+    const ok = window.confirm('Disable ActivityPub and erase the sealed RSA-2048 HTTP-Signature key from this persona?');
+    if (!ok) return;
+    setBusy('ap-clear');
+    try {
+      await onClearAp();
+      setApHandle('');
+      setApHubUrl('');
+      setApDefaultCrossPost(false);
+      setStatusNotice({ kind: 'ok', text: 'ActivityPub disconnected and RSA key wiped.' });
     } finally {
       setBusy(null);
     }
@@ -341,36 +466,113 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
           </div>
         </form>
 
-        {/* Card 2: ActivityPub / Fediverse (Phase E2 Preview) */}
-        <div className="rounded-2xl bg-slate-900/70 border border-slate-800 p-6 space-y-4 flex flex-col justify-between">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <span aria-hidden="true">🐘</span> Fediverse (ActivityPub)
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Client-signed ActivityPub delivery + optional Passive Hub Mailbox for Mastodon replies.
-                </p>
-              </div>
-              <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-slate-800 border border-slate-700 text-slate-400">
-                Phase E2 (Next)
-              </span>
+        {/* Card 2: ActivityPub / Fediverse (Phase E2 — Client-Signed + Passive Hub Mailbox) */}
+        <form
+          onSubmit={handleSaveAp}
+          className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <span aria-hidden="true">🐘</span> Fediverse (ActivityPub)
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Client-signed RSA-SHA256 delivery + Passive Hub Mailbox (<code>ap-mailbox</code>) for Mastodon replies while offline.
+              </p>
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Once we validate the Bluesky syndication and reply workflow here in Phase E1, Phase E2
-              will add local ActivityPub Actor/WebFinger generation, client-signed <code>Create/Note</code>{' '}
-              delivery, and a passive <code>extensions/ap-mailbox/</code> holding queue on Webring Hubs.
-            </p>
-          </div>
-          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 flex items-center gap-2">
-            <Globe className="w-4 h-4 text-indigo-400 shrink-0" />
-            <span>
-              Syndicated Bluesky posts so far: <strong className="text-white">{bskySyndications.length}</strong> ·
-              Cached replies: <strong className="text-white">{replies.length}</strong>
+            <span
+              className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${
+                isApConnected
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-slate-800 border-slate-700 text-slate-400'
+              }`}
+            >
+              {isApConnected ? `Connected (${apFollowers.length} followers)` : 'Not connected'}
             </span>
           </div>
-        </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Fediverse Handle (letters, numbers, hyphens)</label>
+              <input
+                type="text"
+                value={apHandle}
+                onChange={(e) => setApHandle(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                placeholder="alex"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Passive Mailbox Hub URL (any Webring Hub with <code>ap-mailbox</code> enabled)
+              </label>
+              <input
+                type="url"
+                value={apHubUrl}
+                onChange={(e) => setApHubUrl(e.target.value)}
+                placeholder="https://hub.example.com"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+              />
+            </div>
+
+            {apSettings.inboxUrl && (
+              <div className="text-[11px] text-slate-400 truncate">
+                Passive Inbox: <code className="text-indigo-300">{apSettings.inboxUrl}</code>
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={apDefaultCrossPost}
+                onChange={(e) => setApDefaultCrossPost(e.target.checked)}
+                className="accent-indigo-500"
+              />
+              Check &ldquo;Also share to Fediverse&rdquo; by default on new posts
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <button
+              type="button"
+              disabled={busy !== null || !apHubUrl.trim() || !apHandle.trim()}
+              onClick={() => void handleRegisterAp()}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {busy === 'ap-register' ? 'Connecting…' : 'Register / Connect Mailbox'}
+            </button>
+            <button
+              type="submit"
+              disabled={busy !== null || !apHandle.trim()}
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs disabled:opacity-50"
+            >
+              {busy === 'ap-save' ? 'Saving…' : 'Save'}
+            </button>
+            {isApConnected && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void handlePullAp()}
+                  className="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-200 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${busy === 'ap-pull' ? 'animate-spin' : ''}`} />
+                  Pull Mailbox
+                </button>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void handleDisconnectAp()}
+                  className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-xs font-semibold inline-flex items-center gap-1 ml-auto"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Disconnect
+                </button>
+              </>
+            )}
+          </div>
+        </form>
       </div>
 
       {/* Inbound Bluesky Replies Inbox */}
@@ -410,8 +612,14 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-semibold">
-                      🦋 Bluesky
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        rep.network === 'activitypub'
+                          ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+                          : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                      }`}
+                    >
+                      {rep.network === 'activitypub' ? '🐘 Fediverse' : '🦋 Bluesky'}
                     </span>
                     <span className="font-semibold text-white truncate">{rep.authorName}</span>
                     <span className="text-slate-400 truncate">@{rep.authorHandle}</span>

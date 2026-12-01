@@ -29,6 +29,14 @@ import { DEMO_PEER_FOLDER_NAME } from './db/legacyDemoContent';
 import { checkExportFolder, ExportFolderRefusedError } from './services/siteGenerator';
 import { spkiFingerprint, STORED_SECRET_PLACEHOLDER } from './db/database';
 import { AtprotoBridge } from './services/atprotoBridge';
+import {
+  ActivityPubBridge,
+  buildActorId,
+  buildCreateNoteActivity,
+  buildDeleteNoteActivity,
+  deriveHandleFromActorUrl,
+  stripActivityPubHtml,
+} from './services/activityPubBridge';
 import { isRingMemberFlagged } from './services/ringService';
 import {
   describePreset,
@@ -1076,12 +1084,61 @@ function registerIpcHandlers() {
     return item;
   });
 
-  ipcMain.handle('studio:delete-item', (_e, itemId: string) => {
+  ipcMain.handle('studio:delete-item', async (_e, itemId: string, options?: { deleteRemote?: boolean }) => {
     const ctx = personaManager.getActiveContext();
+    const remoteResults: Array<{ network: 'bluesky' | 'activitypub'; ok: boolean; error?: string }> = [];
+
+    if (options?.deleteRemote) {
+      const syndications = ctx.db.getFederatedSyndications(itemId);
+      for (const syn of syndications) {
+        if (!syn.externalUri) continue;
+        if (syn.network === 'bluesky') {
+          const bsky = ctx.db.getBlueskyFederationSettings({ includeSecret: true });
+          if (bsky.enabled && bsky.handle && bsky.appPassword) {
+            const res = await new AtprotoBridge().deletePost(
+              { handle: bsky.handle, pdsUrl: bsky.pdsUrl, appPassword: bsky.appPassword },
+              syn.externalUri
+            );
+            remoteResults.push({ network: 'bluesky', ok: res.ok, ...(res.error ? { error: res.error } : {}) });
+          }
+        } else if (syn.network === 'activitypub') {
+          const ap = ctx.db.getActivityPubFederationSettings({ includeSecret: true });
+          if (ap.enabled && ap.rsaPrivateKeyPem) {
+            const profile = ctx.db.getProfile();
+            const actorId = buildActorId(profile.siteUrl);
+            const deleteAct = buildDeleteNoteActivity({ actorId, noteId: syn.externalUri });
+            const bridge = new ActivityPubBridge();
+            const followers = ctx.db.getApFollowers();
+            let delivered = 0;
+            let lastError = '';
+            const seenInboxes = new Set<string>();
+            for (const f of followers) {
+              if (!f.inboxUrl || seenInboxes.has(f.inboxUrl)) continue;
+              seenInboxes.add(f.inboxUrl);
+              const res = await bridge.deliverActivity({
+                targetInboxUrl: f.inboxUrl,
+                activity: deleteAct,
+                actorId,
+                rsaPrivateKeyPem: ap.rsaPrivateKeyPem,
+              });
+              if (res.ok) delivered++;
+              else if (res.error) lastError = res.error;
+            }
+            remoteResults.push({
+              network: 'activitypub',
+              ok: followers.length === 0 || delivered > 0,
+              ...(lastError && delivered === 0 ? { error: lastError } : {}),
+            });
+          }
+        }
+      }
+    }
+
     ctx.db.deleteItem(itemId);
+    ctx.db.deleteFederatedDataForItem(itemId);
     cleanUpLibrary(ctx.db, ctx.mediaLibrary);
     noteActiveChange('deleted item');
-    return { ok: true };
+    return { ok: true, deleted: true, remoteResults };
   });
 
   ipcMain.handle('studio:add-friend', (_e, input) => {
@@ -1979,6 +2036,271 @@ function registerIpcHandlers() {
         ]);
       }
       return res;
+    }
+  );
+
+  // Phase E2: Client-Side ActivityPub / Fediverse Federation
+  const apBridge = new ActivityPubBridge();
+
+  ipcMain.handle('studio:fed-ap-get', () => {
+    const ctx = personaManager.getActiveContext();
+    return {
+      settings: ctx.db.getActivityPubFederationSettings({ includeSecret: false }),
+      followers: ctx.db.getApFollowers(),
+    };
+  });
+
+  ipcMain.handle('studio:fed-ap-save', (_e, patch: Record<string, unknown>) => {
+    const ctx = personaManager.getActiveContext();
+    return ctx.db.saveActivityPubFederationSettings(patch || {});
+  });
+
+  ipcMain.handle('studio:fed-ap-clear', () => {
+    personaManager.getActiveContext().db.clearActivityPubFederationSettings();
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    'studio:fed-ap-register-mailbox',
+    async (_e, params: { mailboxHubUrl: string; handle: string }) => {
+      const ctx = personaManager.getActiveContext();
+      const profile = ctx.db.getProfile();
+      const { publicKeyPem, privateKeyPem } = ctx.db.getKeys();
+      const res = await apBridge.registerMailbox({
+        mailboxHubUrl: String(params?.mailboxHubUrl || ''),
+        handle: String(params?.handle || ''),
+        did: profile.did,
+        siteUrl: profile.siteUrl,
+        ed25519PublicKeyPem: publicKeyPem,
+        ed25519PrivateKeyPem: privateKeyPem,
+      });
+      if (res.ok && res.inboxUrl && res.handle) {
+        ctx.db.saveActivityPubFederationSettings({
+          enabled: true,
+          handle: res.handle,
+          mailboxHubUrl: String(params?.mailboxHubUrl || '').trim().replace(/\/+$/, ''),
+          inboxUrl: res.inboxUrl,
+        });
+      }
+      return res;
+    }
+  );
+
+  ipcMain.handle('studio:fed-ap-pull-mailbox', async () => {
+    const ctx = personaManager.getActiveContext();
+    const ap = ctx.db.getActivityPubFederationSettings({ includeSecret: true });
+    if (!ap.enabled || !ap.mailboxHubUrl || !ap.handle || !ap.rsaPrivateKeyPem) {
+      return { ok: false, processed: 0, newFollowers: 0, newReplies: 0, error: 'ActivityPub mailbox is not configured.' };
+    }
+    const profile = ctx.db.getProfile();
+    const { publicKeyPem, privateKeyPem } = ctx.db.getKeys();
+    const keyRotations = ctx.db.getKeyRotations();
+    const pulled = await apBridge.pullMailboxEnvelopes({
+      mailboxHubUrl: ap.mailboxHubUrl,
+      handle: ap.handle,
+      ed25519PrivateKeyPem: privateKeyPem,
+      ed25519PublicKeyPem: publicKeyPem,
+      keyRotations,
+    });
+    if (!pulled.ok) {
+      return { ok: false, processed: 0, newFollowers: 0, newReplies: 0, error: pulled.error || 'Pull failed.' };
+    }
+
+    const actorId = buildActorId(profile.siteUrl);
+    const ackIds: number[] = [];
+    let newFollowers = 0;
+    let newReplies = 0;
+
+    for (const env of pulled.envelopes) {
+      ackIds.push(env.id);
+      const act = env.body;
+      if (!act || typeof act !== 'object') continue;
+      const type = String(act.type || '');
+
+      if (type === 'Follow' && typeof act.actor === 'string') {
+        const remote = await apBridge.fetchRemoteActorInbox(act.actor);
+        if (remote) {
+          ctx.db.upsertApFollower({
+            actorId: act.actor,
+            inboxUrl: remote.inboxUrl,
+            handle: remote.handle,
+            displayName: remote.displayName,
+            followedAt: env.receivedAt || new Date().toISOString(),
+          });
+          newFollowers++;
+          // Deliver signed Accept(Follow) directly from Studio
+          await apBridge.deliverActivity({
+            targetInboxUrl: remote.inboxUrl,
+            actorId,
+            rsaPrivateKeyPem: ap.rsaPrivateKeyPem,
+            activity: {
+              '@context': 'https://www.w3.org/ns/activitystreams',
+              id: `${actorId}#accept-${env.id}-${Date.now()}`,
+              type: 'Accept',
+              actor: actorId,
+              object: act,
+            },
+          });
+        }
+      } else if (type === 'Undo' && act.object && typeof act.object === 'object') {
+        const inner = act.object as Record<string, unknown>;
+        if (String(inner.type || '') === 'Follow' && typeof act.actor === 'string') {
+          ctx.db.removeApFollower(act.actor);
+        }
+      } else if (type === 'Create' && act.object && typeof act.object === 'object') {
+        const obj = act.object as Record<string, unknown>;
+        if (String(obj.type || '') === 'Note' && typeof obj.id === 'string') {
+          const authorActor = String(obj.attributedTo || act.actor || '');
+          const handle = deriveHandleFromActorUrl(authorActor);
+          const content = stripActivityPubHtml(String(obj.content || ''));
+          const inReplyTo = typeof obj.inReplyTo === 'string' ? obj.inReplyTo : '';
+          ctx.db.upsertFederatedReplies([
+            {
+              id: `ap:${obj.id}`,
+              itemId: inReplyTo || 'inbox',
+              network: 'activitypub',
+              externalUri: obj.id,
+              externalCid: '',
+              rootUri: inReplyTo || obj.id,
+              rootCid: '',
+              authorHandle: handle,
+              authorName: handle.split('@')[0] || 'Fediverse User',
+              authorAvatar: '',
+              body: content,
+              webUrl: typeof obj.url === 'string' ? obj.url : obj.id,
+              createdAt: String(obj.published || env.receivedAt || new Date().toISOString()),
+            },
+          ]);
+          newReplies++;
+        }
+      }
+    }
+
+    if (ackIds.length > 0) {
+      await apBridge.ackMailboxEnvelopes({
+        mailboxHubUrl: ap.mailboxHubUrl,
+        handle: ap.handle,
+        ids: ackIds,
+        ed25519PrivateKeyPem: privateKeyPem,
+        ed25519PublicKeyPem: publicKeyPem,
+        keyRotations,
+      });
+    }
+
+    return {
+      ok: true,
+      processed: ackIds.length,
+      newFollowers,
+      newReplies,
+    };
+  });
+
+  ipcMain.handle('studio:fed-ap-crosspost', async (_e, itemId: string) => {
+    const ctx = personaManager.getActiveContext();
+    const ap = ctx.db.getActivityPubFederationSettings({ includeSecret: true });
+    if (!ap.enabled || !ap.rsaPrivateKeyPem) {
+      return { ok: false, delivered: 0, error: 'Enable ActivityPub in Settings → Federation first.' };
+    }
+    const item = ctx.db.getItems().find((i) => i.id === itemId);
+    if (!item) return { ok: false, delivered: 0, error: 'Post not found.' };
+    const profile = ctx.db.getProfile();
+    const actorId = buildActorId(profile.siteUrl);
+    const activity = buildCreateNoteActivity({
+      actorId,
+      itemId: item.id,
+      title: item.title,
+      commentary: item.commentary,
+      canonicalUrl: item.canonicalUrl || item.targetUrl || profile.siteUrl,
+      tags: item.tags,
+    });
+    const followers = ctx.db.getApFollowers();
+    let delivered = 0;
+    let lastError = '';
+    const seenInboxes = new Set<string>();
+    for (const f of followers) {
+      if (!f.inboxUrl || seenInboxes.has(f.inboxUrl)) continue;
+      seenInboxes.add(f.inboxUrl);
+      const res = await apBridge.deliverActivity({
+        targetInboxUrl: f.inboxUrl,
+        activity,
+        actorId,
+        rsaPrivateKeyPem: ap.rsaPrivateKeyPem,
+      });
+      if (res.ok) delivered++;
+      else if (res.error) lastError = res.error;
+    }
+    const noteId = String((activity.object as Record<string, unknown>)?.id || '');
+    ctx.db.recordFederatedSyndication({
+      itemId: item.id,
+      network: 'activitypub',
+      externalUri: noteId,
+      externalCid: '',
+      webUrl: item.canonicalUrl || profile.siteUrl,
+      postedAt: new Date().toISOString(),
+      lastError: followers.length === 0 ? '' : delivered > 0 ? '' : lastError,
+    });
+    return {
+      ok: followers.length === 0 || delivered > 0,
+      delivered,
+      followerCount: followers.length,
+      noteId,
+      ...(lastError && delivered === 0 ? { error: lastError } : {}),
+    };
+  });
+
+  ipcMain.handle(
+    'studio:fed-ap-reply',
+    async (_e, params: { itemId: string; text: string; inReplyTo: string; targetInboxUrl?: string }) => {
+      const ctx = personaManager.getActiveContext();
+      const ap = ctx.db.getActivityPubFederationSettings({ includeSecret: true });
+      if (!ap.enabled || !ap.rsaPrivateKeyPem) {
+        return { ok: false, error: 'Enable ActivityPub in Settings → Federation first.' };
+      }
+      const text = String(params?.text || '').trim();
+      if (!text) return { ok: false, error: 'Reply text cannot be empty.' };
+      const profile = ctx.db.getProfile();
+      const actorId = buildActorId(profile.siteUrl);
+      const activity = buildCreateNoteActivity({
+        actorId,
+        itemId: String(params?.itemId || 'reply'),
+        commentary: text,
+        canonicalUrl: profile.siteUrl,
+        inReplyTo: String(params?.inReplyTo || ''),
+      });
+      const inboxes = new Set<string>();
+      if (params?.targetInboxUrl) inboxes.add(params.targetInboxUrl);
+      for (const f of ctx.db.getApFollowers()) {
+        if (f.inboxUrl) inboxes.add(f.inboxUrl);
+      }
+      let delivered = 0;
+      for (const inbox of inboxes) {
+        const res = await apBridge.deliverActivity({
+          targetInboxUrl: inbox,
+          activity,
+          actorId,
+          rsaPrivateKeyPem: ap.rsaPrivateKeyPem,
+        });
+        if (res.ok) delivered++;
+      }
+      const noteId = String((activity.object as Record<string, unknown>)?.id || '');
+      ctx.db.upsertFederatedReplies([
+        {
+          id: `ap:${noteId}`,
+          itemId: String(params?.itemId || 'inbox'),
+          network: 'activitypub',
+          externalUri: noteId,
+          externalCid: '',
+          rootUri: String(params?.inReplyTo || noteId),
+          rootCid: '',
+          authorHandle: ap.handle || profile.handle || 'me',
+          authorName: profile.displayName || ap.handle || 'Me',
+          authorAvatar: '',
+          body: text,
+          webUrl: profile.siteUrl,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      return { ok: true, delivered, noteId };
     }
   );
   ipcMain.handle('studio:data-compact-db', () => dataManagement.compactActiveDatabase());
