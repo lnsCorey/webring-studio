@@ -310,7 +310,7 @@ export interface SftpHostKeyMismatch {
   at: string;
 }
 
-export type DeployMethod = 'github' | 'remote';
+export type DeployMethod = 'github' | 'remote' | 'relay';
 
 export interface LastDeployedTarget {
   method: DeployMethod;
@@ -322,14 +322,20 @@ export interface LastDeployedTarget {
 /**
  * Resolves the active Deploy Site method for a persona.
  * Defaults to `'github'`, except for existing personas that already have an SFTP/FTP host
- * configured without a GitHub Pages repo.
+ * or a Community Relay configured without a GitHub Pages repo.
  */
 export function resolveDeployMethod(settings?: Partial<PublishSettings> | null): DeployMethod {
-  if (settings?.deployMethod === 'github' || settings?.deployMethod === 'remote') {
+  if (
+    settings?.deployMethod === 'github' ||
+    settings?.deployMethod === 'remote' ||
+    settings?.deployMethod === 'relay'
+  ) {
     return settings.deployMethod;
   }
   const hasRemote = Boolean(settings?.host?.trim());
   const hasGithub = Boolean(settings?.githubOwner?.trim() || settings?.githubRepo?.trim());
+  const hasRelay = Boolean(settings?.relayUrl?.trim() && settings?.relayHandle?.trim());
+  if (hasRelay && !hasGithub && !hasRemote) return 'relay';
   if (hasRemote && !hasGithub) return 'remote';
   return 'github';
 }
@@ -394,11 +400,15 @@ export interface PublishSettings {
   githubBranch?: string;
   githubToken?: string;
   githubCustomDomain?: string;
+  // Phase D: Community Relay Deploy (zero-trust static hosting)
+  relayUrl?: string;
+  relayHandle?: string;
+  relayInviteCode?: string;
   /** Set once the old single webring hub has been converted into a hosted ring. */
   legacyHubMigrated?: boolean;
   /** Set once sample content seeded by earlier versions has been cleaned up. */
   legacyDemoContentRemoved?: boolean;
-  /** Active mutually-exclusive Deploy Site method ('github' | 'remote'). */
+  /** Active mutually-exclusive Deploy Site method ('github' | 'remote' | 'relay'). */
   deployMethod?: DeployMethod;
   /** Snapshot of the last remote/GitHub target actually published, for host-switch detection. */
   lastDeployedTarget?: LastDeployedTarget;

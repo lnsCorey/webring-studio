@@ -15,10 +15,11 @@ import {
 import { PublishSettings, sftpAuthMethodOf, StudioDatabase } from '../db/database';
 import { StaticSiteGenerator } from './siteGenerator';
 import { githubPagesSiteUrl } from '../../src/shared/setup';
+import { canonicalizeJson, KeyRotationEntry } from '../../src/shared/schema';
 
 export interface PublishResult {
   success: boolean;
-  mode: 'local' | 'sftp' | 'ftp' | 'github-pages';
+  mode: 'local' | 'sftp' | 'ftp' | 'github-pages' | 'relay';
   destination: string;
   filesPublished: number;
   uploaded?: number;
@@ -31,9 +32,131 @@ export interface PublishResult {
 
 export interface UnpublishResult {
   success: boolean;
-  method: 'github' | 'remote';
+  method: 'github' | 'remote' | 'relay';
   removedFiles: number;
   message: string;
+}
+
+export interface RelayInfoResult {
+  ok: boolean;
+  baseUrl?: string;
+  requireInviteCode?: boolean;
+  maxSlotBytes?: number;
+  maxFileBytes?: number;
+  maxSlots?: number;
+  slotCount?: number;
+  message?: string;
+}
+
+export interface RelayClaimResult {
+  ok: boolean;
+  alreadyClaimed?: boolean;
+  handle?: string;
+  did?: string;
+  siteUrl?: string;
+  quotaBytes?: number;
+  usedBytes?: number;
+  message?: string;
+}
+
+export interface SignedRelayClaimPayload {
+  handle: string;
+  publicKeyPem: string;
+  timestamp: string;
+  inviteCode?: string;
+  signature: string;
+}
+
+export interface RelayUploadFileEntry {
+  path: string;
+  sha256: string;
+  contentBase64: string;
+}
+
+export interface SignedRelayUploadPayload {
+  handle: string;
+  timestamp: string;
+  files: RelayUploadFileEntry[];
+  deletePaths: string[];
+  publicKeyPem?: string;
+  keyRotations?: KeyRotationEntry[];
+  signature: string;
+}
+
+/**
+ * Builds an Ed25519-signed `POST /api/ext/relay/v1/claim` payload matching `webring-hub-php`'s
+ * `extensions/relay/Extension.php` 1-for-1.
+ */
+export function buildSignedRelayClaim(params: {
+  handle: string;
+  publicKeyPem: string;
+  privateKeyPem: string;
+  inviteCode?: string;
+  timestamp?: string;
+}): SignedRelayClaimPayload {
+  const handle = params.handle.trim().toLowerCase();
+  const publicKeyPem = params.publicKeyPem.trim();
+  const timestamp = params.timestamp || new Date().toISOString();
+  const inviteCode = (params.inviteCode || '').trim();
+  const signable: Record<string, unknown> = {
+    handle,
+    publicKeyPem,
+    timestamp,
+    ...(inviteCode ? { inviteCode } : {}),
+  };
+  const signature = crypto
+    .sign(null, Buffer.from(canonicalizeJson(signable), 'utf8'), params.privateKeyPem)
+    .toString('base64url');
+  return {
+    handle,
+    publicKeyPem,
+    timestamp,
+    ...(inviteCode ? { inviteCode } : {}),
+    signature,
+  };
+}
+
+/**
+ * Builds an Ed25519-signed `POST /api/ext/relay/v1/files` payload. Signs the canonical manifest
+ * of `{ handle, timestamp, fileDigests: [{ path, sha256 }], deletePaths }` so every uploaded byte
+ * is cryptographically bound without signing megabytes of base64.
+ */
+export function buildSignedRelayUpload(params: {
+  handle: string;
+  files: RelayUploadFileEntry[];
+  deletePaths?: string[];
+  privateKeyPem: string;
+  publicKeyPem?: string;
+  keyRotations?: KeyRotationEntry[];
+  timestamp?: string;
+}): SignedRelayUploadPayload {
+  const handle = params.handle.trim().toLowerCase();
+  const timestamp = params.timestamp || new Date().toISOString();
+  const deletePaths = params.deletePaths || [];
+  const fileDigests = params.files.map((f) => ({ path: f.path, sha256: f.sha256 }));
+  const signable = {
+    handle,
+    timestamp,
+    fileDigests,
+    deletePaths,
+  };
+  const signature = crypto
+    .sign(null, Buffer.from(canonicalizeJson(signable), 'utf8'), params.privateKeyPem)
+    .toString('base64url');
+  const hasRotations = Array.isArray(params.keyRotations) && params.keyRotations.length > 0;
+  return {
+    handle,
+    timestamp,
+    files: params.files,
+    deletePaths,
+    ...(hasRotations
+      ? {
+          ...(params.publicKeyPem ? { publicKeyPem: params.publicKeyPem } : {}),
+          keyRotations: params.keyRotations,
+        }
+      : {}),
+    signature,
+  };
 }
 
 const SAFE_ROOT_STUDIO_FILES = new Set([
@@ -1029,6 +1152,294 @@ export class SitePublisher {
         method: 'remote',
         removedFiles: 0,
         message: `FTP cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Queries a Community Relay Hub's `/api/ext/relay/v1/info` endpoint to verify that relay hosting
+   * is enabled and read its quota / invite-code policy.
+   */
+  public async probeRelay(relayUrl: string): Promise<RelayInfoResult> {
+    assertNetworkAllowed();
+    const base = relayUrl.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(base)) {
+      return { ok: false, message: 'Relay URL must start with https:// (or http:// for local testing).' };
+    }
+    try {
+      const res = await fetch(`${base}/api/ext/relay/v1/info`, {
+        headers: { Accept: 'application/json', 'User-Agent': 'webring-studio' },
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok || !data.relay) {
+        return {
+          ok: false,
+          message: String(data.message || `Community Relay extension is not enabled at ${base} (HTTP ${res.status}).`),
+        };
+      }
+      return {
+        ok: true,
+        baseUrl: String(data.baseUrl || base),
+        requireInviteCode: Boolean(data.requireInviteCode),
+        maxSlotBytes: Number(data.maxSlotBytes || 0),
+        maxFileBytes: Number(data.maxFileBytes || 0),
+        maxSlots: Number(data.maxSlots || 0),
+        slotCount: Number(data.slotCount || 0),
+      };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        message: `Could not reach relay at ${base}: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Sends an Ed25519-signed claim request to a Community Relay to reserve `/~<handle>/` for this
+   * persona's Ed25519 public key.
+   */
+  public async claimRelaySlot(params: {
+    relayUrl: string;
+    handle: string;
+    inviteCode?: string;
+  }): Promise<RelayClaimResult> {
+    assertNetworkAllowed();
+    const base = params.relayUrl.trim().replace(/\/+$/, '');
+    const handle = params.handle.trim().toLowerCase().replace(/^~+/, '');
+    if (!/^https?:\/\//i.test(base)) {
+      return { ok: false, message: 'Relay URL must start with https:// (or http:// for local testing).' };
+    }
+    if (!/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(handle)) {
+      return {
+        ok: false,
+        message: 'Handle must be 3–32 lowercase letters, digits, or hyphens (no leading/trailing hyphen).',
+      };
+    }
+    const { publicKeyPem, privateKeyPem } = this.generator.database.getKeys();
+    const payload = buildSignedRelayClaim({
+      handle,
+      publicKeyPem,
+      privateKeyPem,
+      inviteCode: params.inviteCode,
+    });
+    try {
+      const res = await fetch(`${base}/api/ext/relay/v1/claim`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'webring-studio',
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok || !data.ok) {
+        return {
+          ok: false,
+          message: String(data.message || `Relay claim failed (HTTP ${res.status}).`),
+        };
+      }
+      return {
+        ok: true,
+        alreadyClaimed: Boolean(data.alreadyClaimed),
+        handle: String(data.handle || handle),
+        did: String(data.did || ''),
+        siteUrl: String(data.siteUrl || `${base}/~${handle}`),
+        quotaBytes: Number(data.quotaBytes || 0),
+        usedBytes: Number(data.usedBytes || 0),
+      };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        message: `Relay claim request failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Publishes this persona's signed static site bundle to a Community Relay (`/api/ext/relay/v1/files`)
+   * using delta sync + chunked Ed25519-signed batches.
+   */
+  public async publishToRelay(settings: PublishSettings, stagingDir: string): Promise<PublishResult> {
+    assertNetworkAllowed();
+    const base = (settings.relayUrl || '').trim().replace(/\/+$/, '');
+    const handle = (settings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    if (!base || !handle) {
+      return {
+        success: false,
+        mode: 'relay',
+        destination: '',
+        filesPublished: 0,
+        message: 'Community Relay URL and handle are required.',
+      };
+    }
+
+    const genResult = this.generator.generateToDirectory(stagingDir);
+    const db = this.generator.database;
+    const files = hashStagedFiles(stagingDir);
+    const destinationKey = `relay:${base}|${handle}`;
+    const ledger = db.getPublishLedger(destinationKey);
+    const plan = planSync(files, ledger, []);
+    const toUpload = plan.upload;
+    const toRemove = plan.remove;
+    const siteUrl = `${base}/~${handle}`;
+
+    if (toUpload.length === 0 && toRemove.length === 0) {
+      this.generator.recordPublished(genResult.bundle);
+      return {
+        success: true,
+        mode: 'relay',
+        destination: siteUrl,
+        filesPublished: 0,
+        uploaded: 0,
+        unchanged: plan.unchanged.length,
+        removed: 0,
+        message: `Community Relay (${siteUrl}) is already up to date (${plan.unchanged.length} files unchanged).`,
+      };
+    }
+
+    const { publicKeyPem, privateKeyPem } = db.getKeys();
+    const keyRotations = db.getKeyRotations();
+    const MAX_BATCH_RAW_BYTES = 4 * 1024 * 1024; // ~5.5 MB base64 JSON per request
+
+    const batches: Array<{ files: RelayUploadFileEntry[]; deletePaths: string[] }> = [];
+    let currentFiles: RelayUploadFileEntry[] = [];
+    let currentBytes = 0;
+
+    for (const relPath of toUpload) {
+      const fullPath = path.join(stagingDir, relPath);
+      const raw = fs.readFileSync(fullPath);
+      const sha256 = crypto.createHash('sha256').update(raw).digest('hex');
+      const entry: RelayUploadFileEntry = {
+        path: relPath,
+        sha256,
+        contentBase64: raw.toString('base64'),
+      };
+      if (currentFiles.length > 0 && currentBytes + raw.length > MAX_BATCH_RAW_BYTES) {
+        batches.push({ files: currentFiles, deletePaths: [] });
+        currentFiles = [];
+        currentBytes = 0;
+      }
+      currentFiles.push(entry);
+      currentBytes += raw.length;
+    }
+    if (currentFiles.length > 0 || toRemove.length > 0) {
+      batches.push({ files: currentFiles, deletePaths: toRemove });
+    }
+
+    try {
+      let totalUploaded = 0;
+      let totalRemoved = 0;
+      for (const batch of batches) {
+        const payload = buildSignedRelayUpload({
+          handle,
+          files: batch.files,
+          deletePaths: batch.deletePaths,
+          privateKeyPem,
+          publicKeyPem,
+          keyRotations,
+        });
+        const res = await fetch(`${base}/api/ext/relay/v1/files`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'User-Agent': 'webring-studio',
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!res.ok || !data.ok) {
+          throw new Error(String(data.message || `Relay upload failed (HTTP ${res.status}).`));
+        }
+        totalUploaded += batch.files.length;
+        totalRemoved += batch.deletePaths.length;
+        for (const f of batch.files) {
+          const hash = files.get(f.path);
+          if (hash) db.setPublishLedgerEntry(destinationKey, f.path, hash);
+        }
+        for (const removed of batch.deletePaths) {
+          db.setPublishLedgerEntry(destinationKey, removed, null);
+        }
+      }
+
+      this.generator.recordPublished(genResult.bundle);
+      const outcome = { uploaded: totalUploaded, unchanged: plan.unchanged.length, removed: totalRemoved };
+      return {
+        success: true,
+        mode: 'relay',
+        destination: siteUrl,
+        filesPublished: totalUploaded,
+        ...outcome,
+        message: `Published to Community Relay (${siteUrl}): ${describeOutcome(outcome)}.`,
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        mode: 'relay',
+        destination: siteUrl,
+        filesPublished: 0,
+        message: `Community Relay publish failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Removes previously published Studio files from a Community Relay slot when switching hosts.
+   */
+  public async unpublishRelay(settings: PublishSettings): Promise<UnpublishResult> {
+    assertNetworkAllowed();
+    const base = (settings.relayUrl || '').trim().replace(/\/+$/, '');
+    const handle = (settings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    if (!base || !handle) {
+      return { success: false, method: 'relay', removedFiles: 0, message: 'No Community Relay configured.' };
+    }
+    const db = this.generator.database;
+    const destinationKey = `relay:${base}|${handle}`;
+    const ledger = db.getPublishLedger(destinationKey);
+    const deletePaths = [...ledger.keys()];
+    if (deletePaths.length === 0) {
+      return { success: true, method: 'relay', removedFiles: 0, message: 'No tracked relay files to remove.' };
+    }
+    const { publicKeyPem, privateKeyPem } = db.getKeys();
+    const payload = buildSignedRelayUpload({
+      handle,
+      files: [],
+      deletePaths,
+      privateKeyPem,
+      publicKeyPem,
+      keyRotations: db.getKeyRotations(),
+    });
+    try {
+      const res = await fetch(`${base}/api/ext/relay/v1/files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'webring-studio' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok || !data.ok) {
+        return {
+          success: false,
+          method: 'relay',
+          removedFiles: 0,
+          message: String(data.message || `Relay cleanup failed (HTTP ${res.status}).`),
+        };
+      }
+      for (const rel of deletePaths) {
+        db.setPublishLedgerEntry(destinationKey, rel, null);
+      }
+      return {
+        success: true,
+        method: 'relay',
+        removedFiles: Number(data.deleted ?? deletePaths.length),
+        message: `Removed ${Number(data.deleted ?? deletePaths.length)} file(s) from Community Relay (${base}/~${handle}).`,
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        method: 'relay',
+        removedFiles: 0,
+        message: `Relay cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }

@@ -92,13 +92,15 @@ export async function publishTo(
 ): Promise<PublishResult> {
   const result = await publishToDestination(ctx, destination, paths, overrides);
   if (result.success) {
-    if (destination === 'github' || destination === 'remote') {
+    if (destination === 'github' || destination === 'remote' || destination === 'relay') {
       const profile = ctx.db.getProfile();
       const ps = profile.publishSettings;
       const label =
         destination === 'github'
           ? `${(ps.githubOwner || '').trim()}/${(ps.githubRepo || '').trim()} (${(ps.githubBranch || 'gh-pages').trim()})`
-          : `${ps.protocol || 'sftp'}://${(ps.host || '').trim()}${(ps.remotePath || '/').trim()}`;
+          : destination === 'relay'
+            ? `${(ps.relayUrl || '').trim().replace(/\/+$/, '')}/~${(ps.relayHandle || '').trim()}`
+            : `${ps.protocol || 'sftp'}://${(ps.host || '').trim()}${(ps.remotePath || '/').trim()}`;
       ctx.db.updateProfile({
         publishSettings: {
           deployMethod: destination,
@@ -153,6 +155,20 @@ async function publishToDestination(
     fs.rmSync(stagingDir, { recursive: true, force: true });
     return ctx.sitePublisher.publishToRemoteHost(settings, stagingDir);
   }
+  if (destination === 'relay') {
+    if (!settings.relayUrl?.trim() || !settings.relayHandle?.trim()) {
+      return {
+        success: false,
+        mode: 'relay',
+        destination: '',
+        filesPublished: 0,
+        message: 'Community Relay publishing needs a relay URL and claimed handle. Set them in Deploy Site.',
+      };
+    }
+    const stagingDir = path.join(paths.tempDir, `webring-studio-relay-staging-${ctx.persona.id}`);
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    return ctx.sitePublisher.publishToRelay(settings, stagingDir);
+  }
   const stagingDir = path.join(paths.tempDir, `webring-studio-github-staging-${ctx.persona.id}`);
   fs.rmSync(stagingDir, { recursive: true, force: true });
   return ctx.sitePublisher.publishToGitHubPages(settings, stagingDir);
@@ -174,7 +190,7 @@ export async function runScheduledPublish(
   // If the user switched deployment host (GitHub Pages <-> Web Host), hold automatic publishes
   // until they complete one manual publish and choose whether to remove the old site.
   if (
-    (destination === 'github' || destination === 'remote') &&
+    (destination === 'github' || destination === 'remote' || destination === 'relay') &&
     isHostSwitchPending(ctx.db.getProfile().publishSettings, destination)
   ) {
     return {

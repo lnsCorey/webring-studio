@@ -33,7 +33,7 @@ export interface AutoPublishStatusData {
 
 export interface AdvancedSettingsViewProps {
   personaLabel: string;
-  destination: 'local' | 'github' | 'remote';
+  destination: 'local' | 'github' | 'remote' | 'relay';
   autoPublish: AutoPublishSettingsData;
   autoPublishStatus: AutoPublishStatusData | null;
   paused: boolean;
@@ -42,7 +42,7 @@ export interface AdvancedSettingsViewProps {
     delaySeconds?: 30 | 120 | 600 | 3600;
     triggers?: Partial<AutoPublishTriggersView>;
   }) => void;
-  onUpdateDestination: (destination: 'local' | 'github' | 'remote') => void;
+  onUpdateDestination: (destination: 'local' | 'github' | 'remote' | 'relay') => void;
   onPublishNow: () => void;
   onCancelPending: () => void;
   onOpenPublishSettings: () => void;
@@ -195,12 +195,13 @@ export const AdvancedSettingsView: React.FC<AdvancedSettingsViewProps> = ({
             </label>
             <select
               value={destination}
-              onChange={(e) => onUpdateDestination(e.target.value as 'local' | 'github' | 'remote')}
+              onChange={(e) => onUpdateDestination(e.target.value as 'local' | 'github' | 'remote' | 'relay')}
               className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
             >
               <option value="local">Local Export Folder</option>
               <option value="github">GitHub Pages</option>
               <option value="remote">SFTP / FTP Host</option>
+              <option value="relay">Community Relay</option>
             </select>
           </div>
           <div>
