@@ -83,6 +83,12 @@ import {
   useWebringHubs,
 } from './WebringHubPanels';
 import { HubFeedView } from './HubFeedView';
+import {
+  CommunitiesPanel,
+  CommunityHubView,
+  CommunityLookupView,
+  CommunityMemberViewItem,
+} from './CommunitiesPanel';
 import { WebringShareBlock } from './QrCodeSvg';
 import { SetupApi, SetupHealthCard, SetupWizard } from './SetupWizard';
 import {
@@ -475,13 +481,13 @@ function openLiveSite(siteUrl: string, publishedAt: string): void {
   }
 }
 
-type FeedScope = 'friends' | 'everyone' | 'me' | 'saved';
+type FeedScope = 'friends' | 'circle' | 'everyone' | 'me' | 'saved';
 const FEED_SCOPE_KEY = 'webring-studio.feedScope';
 
 function loadFeedScope(): FeedScope {
   try {
     const stored = window.localStorage.getItem(FEED_SCOPE_KEY);
-    return stored === 'everyone' || stored === 'me' || stored === 'saved' ? stored : 'friends';
+    return stored === 'circle' || stored === 'everyone' || stored === 'me' || stored === 'saved' ? stored : 'friends';
   } catch {
     return 'friends';
   }
@@ -650,6 +656,27 @@ declare global {
       fetchHubFeed?: WebringHubApi['fetchHubFeed'];
       clearHubFeedCache?: WebringHubApi['clearHubFeedCache'];
       checkKeyWithWebringHubs?: WebringHubApi['checkKeyWithWebringHubs'];
+      communityLookup?: (url: string) => Promise<CommunityLookupView>;
+      communityJoin?: (
+        url: string,
+        opts: { visibility?: 'private' | 'members' | 'public'; webringOptIn?: boolean; message?: string }
+      ) => Promise<CommunityHubView>;
+      communitySetVisibility?: (
+        url: string,
+        visibility: 'private' | 'members' | 'public',
+        webringOptIn?: boolean
+      ) => Promise<CommunityHubView>;
+      communityLeave?: (url: string) => Promise<{ ok: boolean }>;
+      communityRefreshStatus?: (url: string) => Promise<CommunityHubView>;
+      communityNavigate?: (
+        url: string,
+        dir: 'next' | 'prev' | 'random',
+        fromDid?: string
+      ) => Promise<{ member: CommunityMemberViewItem; position: number; total: number }>;
+      communityMembers?: (
+        url: string,
+        opts?: { q?: string; type?: 'member' | 'hub' | 'all' }
+      ) => Promise<{ total: number; members: CommunityMemberViewItem[] }>;
       setProxySettings?: (
         input: { enabled?: boolean; proxyUrl?: string },
         options?: { allowPlaintext?: boolean }
@@ -657,6 +684,10 @@ declare global {
       setFriendVisibility: (
         friendId: string,
         visibility: FriendVisibility
+      ) => Promise<FriendConnection | undefined>;
+      setFriendCircle?: (
+        friendId: string,
+        inCircle: boolean
       ) => Promise<FriendConnection | undefined>;
       deleteFriend: (friendId: string) => Promise<unknown>;
       setModeration: (siteUrl: string, action: ModerationAction | null) => Promise<ModerationEntry[]>;
@@ -953,6 +984,7 @@ type StudioTab =
   | 'albums'
   | 'items'
   | 'friends'
+  | 'communities'
   | 'feed'
   | 'preview'
   | 'schemas'
@@ -1011,7 +1043,7 @@ export const App: React.FC = () => {
     setOpenSidebarSections((prev) => ({ ...prev, [section]: !prev[section] }));
   useEffect(() => {
     const section: SidebarSectionId =
-      activeTab === 'feed' || activeTab === 'profile' || activeTab === 'albums' || activeTab === 'items' || activeTab === 'friends'
+      activeTab === 'feed' || activeTab === 'profile' || activeTab === 'albums' || activeTab === 'items' || activeTab === 'friends' || activeTab === 'communities'
         ? 'social'
         : activeTab === 'help'
           ? 'help'
@@ -1391,7 +1423,7 @@ export const App: React.FC = () => {
   };
   // The Sync All message that mentions friends with sync problems; clicking it shows just those
   const [syncProblemsMessage, setSyncProblemsMessage] = useState<string | null>(null);
-  const [friendsFilter, setFriendsFilter] = useState<'all' | 'sync-problems'>('all');
+  const [friendsFilter, setFriendsFilter] = useState<'all' | 'circle' | 'sync-problems'>('all');
   const [openSyncProblemId, setOpenSyncProblemId] = useState<string | null>(null);
 
   // Keychain and proxy state for the security banners (studio:get-security-status)
@@ -3411,14 +3443,23 @@ export const App: React.FC = () => {
     return { closeFriendUrls, userInterests, commentCounts, endorsementCounts };
   })();
 
+  const circleFriends = allFriends.filter((f) => Boolean(f.inCircle));
+  const circleSiteUrlSet = new Set(
+    circleFriends.map((f) => f.siteUrl.trim().replace(/\/+$/, '').toLowerCase())
+  );
+
   const rawVisibleFeed = (
     feedScope === 'saved'
       ? []
-      : feedScope === 'friends'
-        ? networkFeed
-        : feedScope === 'me'
-          ? myFeedEntries
-          : [...networkFeed, ...myFeedEntries]
+      : feedScope === 'circle'
+        ? networkFeed.filter((e) =>
+            circleSiteUrlSet.has((e.friendSiteUrl || '').trim().replace(/\/+$/, '').toLowerCase())
+          )
+        : feedScope === 'friends'
+          ? networkFeed
+          : feedScope === 'me'
+            ? myFeedEntries
+            : [...networkFeed, ...myFeedEntries]
   ).filter((entry) => entry.entryType !== 'comment');
   const rankedVisibleFeed = rankFeedEntries(rawVisibleFeed, rankingContext, feedRanking);
   const visibleFeed = rankedVisibleFeed.map((r) => r.entry);
@@ -3515,10 +3556,16 @@ export const App: React.FC = () => {
     },
     {
       id: 'friends',
-      label: 'Friends & Webrings',
+      label: 'Friends & Circle',
       icon: <Users className="w-4 h-4 shrink-0" />,
       badge: allFriends.length,
       alert: friendNotices.length ? `${friendNotices.length} added you` : undefined,
+    },
+    {
+      id: 'communities',
+      label: 'Communities',
+      icon: <Globe className="w-4 h-4 shrink-0" />,
+      badge: webringHubs.length,
     },
   ];
   const siteNavItems: NavItem[] = [
@@ -4380,25 +4427,25 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* TAB 4: FRIENDS & WEBRINGS */}
+          {/* TAB 4: FRIENDS & YOUR CIRCLE */}
           {activeTab === 'friends' && (
             <div className="max-w-5xl mx-auto space-y-6">
               <div>
-                <h2 className="text-2xl font-bold">Friend Connections & Webrings</h2>
+                <h2 className="text-2xl font-bold">Friends &amp; Your Circle</h2>
                 <p className="text-sm text-slate-400 mt-1">
                   Follow friends locally to pull their feeds into your Neighborhood Feed without
-                  exposing your social graph to third-party web scrapers. By default, friends are{' '}
-                  <strong>Private (Local SQLite Only)</strong> and omitted from{' '}
-                  <code>/api/connections.json</code>.
+                  exposing your social graph to scrapers, and star your closest connections into{' '}
+                  <strong>Your Circle</strong> for a focused Dunbar-scale feed view. Webring
+                  navigation and community kiosks now live on <strong>Webring Hubs</strong>.
                 </p>
               </div>
 
               <HorizontalTabs
-                ariaLabel="Friends and Webrings sections"
+                ariaLabel="Friends and Circle sections"
                 activeId={friendsSubTab}
                 onChange={setFriendsSubTab}
                 tabs={[
-                  { id: 'friends', label: 'Friends', badge: allFriends.length },
+                  { id: 'friends', label: 'Friends & Circle', badge: allFriends.length },
                   {
                     id: 'hub-feed',
                     label: 'Hub Feed',
@@ -4412,8 +4459,6 @@ export const App: React.FC = () => {
                     badge: friendNotices.length + friendSyncNotices.length,
                     alert: friendNotices.length > 0,
                   },
-                  { id: 'webrings', label: 'Webrings', badge: joinedRings.length },
-                  { id: 'hosted', label: 'Rings You Host', badge: hostedRings.length },
                   { id: 'discover', label: 'Discover & Privacy' },
                 ]}
               />
@@ -5301,22 +5346,34 @@ export const App: React.FC = () => {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <h3 className="font-bold text-lg">
-                    Local Ring Friends ({allFriends.length} Total •{' '}
-                    {bundle.connections.friends.length} Exported to Public JSON)
+                    Your Friends ({allFriends.length} Total • {circleFriends.length} in Circle •{' '}
+                    {bundle.connections.friends.length} Public)
                   </h3>
-                  {(friendsFilter === 'sync-problems' || allFriends.some((f) => f.lastSyncError)) && (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setFriendsFilter('all')}
-                        className={`px-2.5 py-1 rounded-full border ${
-                          friendsFilter === 'all'
-                            ? 'bg-slate-700 border-slate-600 text-slate-100'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        All
-                      </button>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setFriendsFilter('all')}
+                      className={`px-2.5 py-1 rounded-full border ${
+                        friendsFilter === 'all'
+                          ? 'bg-slate-700 border-slate-600 text-slate-100'
+                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      All ({allFriends.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFriendsFilter('circle')}
+                      aria-pressed={friendsFilter === 'circle'}
+                      className={`px-2.5 py-1 rounded-full border flex items-center gap-1 ${
+                        friendsFilter === 'circle'
+                          ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
+                          : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-indigo-200'
+                      }`}
+                    >
+                      ★ Your Circle ({circleFriends.length})
+                    </button>
+                    {(friendsFilter === 'sync-problems' || allFriends.some((f) => f.lastSyncError)) && (
                       <button
                         type="button"
                         onClick={() => setFriendsFilter('sync-problems')}
@@ -5330,9 +5387,15 @@ export const App: React.FC = () => {
                         <AlertTriangle className="w-3 h-3" /> Sync problems (
                         {allFriends.filter((f) => f.lastSyncError).length})
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
+                {friendsFilter === 'circle' && circleFriends.length === 0 && (
+                  <p className="text-xs text-slate-400 mb-3">
+                    No friends in Your Circle yet. Click <strong>☆ Add to Circle</strong> on any
+                    friend card to add them to your inner circle.
+                  </p>
+                )}
                 {friendsFilter === 'sync-problems' && !allFriends.some((f) => f.lastSyncError) && (
                   <p className="text-xs text-slate-500 mb-3">
                     No friends have sync problems now. The last sync could use every document they publish.
@@ -5340,7 +5403,13 @@ export const App: React.FC = () => {
                 )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {allFriends
-                    .filter((f) => friendsFilter === 'all' || f.lastSyncError)
+                    .filter((f) =>
+                      friendsFilter === 'all'
+                        ? true
+                        : friendsFilter === 'circle'
+                          ? Boolean(f.inCircle)
+                          : Boolean(f.lastSyncError)
+                    )
                     .map((friend) => {
                     const isPublic = friend.visibility === 'public';
                     const isActuallyExported =
@@ -5484,6 +5553,27 @@ export const App: React.FC = () => {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextInCircle = !friend.inCircle;
+                              await window.studioApi?.setFriendCircle?.(friend.id, nextInCircle);
+                              await refreshStudioData();
+                              notify(
+                                nextInCircle
+                                  ? `Added ${friend.displayName} to Your Circle.`
+                                  : `Removed ${friend.displayName} from Your Circle.`
+                              );
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              friend.inCircle
+                                ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200 hover:bg-indigo-600/35'
+                                : 'bg-slate-800 border-transparent hover:bg-slate-700 text-slate-200'
+                            }`}
+                            title="Include this friend in Your Circle (inner circle feed filter)"
+                          >
+                            {friend.inCircle ? '★ In Circle' : '☆ Add to Circle'}
+                          </button>
                           <button
                             type="button"
                             onClick={() => setEditingFriendId(friend.id)}
@@ -5644,6 +5734,87 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {/* TAB 4B: COMMUNITIES (WEBRING HUBS & OPT-IN WEBRING KIOSK) */}
+          {activeTab === 'communities' && (
+            <CommunitiesPanel
+              communities={webringHubs as CommunityHubView[]}
+              sitePublished={Boolean(
+                publishSettings.lastPublishedAt ||
+                  (bundle.profile.siteUrl && !isPlaceholderSiteUrl(bundle.profile.siteUrl))
+              )}
+              friendSiteUrls={
+                new Set(
+                  allFriends.map((f) => f.siteUrl.trim().replace(/\/+$/, '').toLowerCase())
+                )
+              }
+              onLookup={async (url) => {
+                if (!window.studioApi?.communityLookup) throw new Error('Community lookup unavailable.');
+                return window.studioApi.communityLookup(url);
+              }}
+              onJoin={async (url, opts) => {
+                if (!window.studioApi?.communityJoin) throw new Error('Community join unavailable.');
+                const res = await window.studioApi.communityJoin(url, opts);
+                await reloadWebringHubs();
+                return res;
+              }}
+              onSetVisibility={async (url, visibility, webringOptIn) => {
+                if (!window.studioApi?.communitySetVisibility) throw new Error('Community visibility unavailable.');
+                const res = await window.studioApi.communitySetVisibility(url, visibility, webringOptIn);
+                await reloadWebringHubs();
+                return res;
+              }}
+              onLeave={async (url) => {
+                if (!window.studioApi?.communityLeave) throw new Error('Community leave unavailable.');
+                const res = await window.studioApi.communityLeave(url);
+                await reloadWebringHubs();
+                return res;
+              }}
+              onRemove={async (url) => {
+                if (!window.studioApi?.removeWebringHub) throw new Error('Remove hub unavailable.');
+                await window.studioApi.removeWebringHub(url);
+                await reloadWebringHubs();
+              }}
+              onRefreshStatus={async (url) => {
+                if (!window.studioApi?.communityRefreshStatus) throw new Error('Refresh status unavailable.');
+                const res = await window.studioApi.communityRefreshStatus(url);
+                await reloadWebringHubs();
+                return res;
+              }}
+              onNavigate={async (url, dir, fromDid) => {
+                if (!window.studioApi?.communityNavigate) throw new Error('Community navigation unavailable.');
+                return window.studioApi.communityNavigate(url, dir, fromDid);
+              }}
+              onListMembers={async (url, opts) => {
+                if (!window.studioApi?.communityMembers) throw new Error('Community directory unavailable.');
+                return window.studioApi.communityMembers(url, opts);
+              }}
+              onAddFriend={async (member) => {
+                if (!window.studioApi?.addFriend) throw new Error('Add friend unavailable.');
+                await window.studioApi.addFriend({
+                  siteUrl: member.siteUrl,
+                  displayName: member.displayName || member.handle || member.siteUrl,
+                  handle: member.handle || '',
+                  bio: member.bio || member.tagline || '',
+                  avatarUrl: member.avatarUrl || '',
+                  visibility: 'private',
+                });
+                await refreshStudioData();
+              }}
+              onLaunchHub={(url, targetPath) => {
+                void window.studioApi?.launchWebringHub?.(url, targetPath);
+              }}
+              onOpenExternal={(url) => {
+                void window.studioApi?.openExternal(url);
+              }}
+              onOpenHubFeed={(hubUrl) => {
+                setSelectedHubFeedUrl(hubUrl);
+                setFriendsSubTab('hub-feed');
+                setActiveTab('friends');
+              }}
+              onNotify={notify}
+            />
+          )}
+
           {/* TAB 5: NEIGHBORHOOD FEED (PULL FEDERATION) */}
           {activeTab === 'feed' && (
             <div className="max-w-4xl mx-auto space-y-6">
@@ -5660,6 +5831,7 @@ export const App: React.FC = () => {
                     {(
                       [
                         ['friends', 'Friends only'],
+                        ['circle', `★ Your Circle${circleFriends.length ? ` (${circleFriends.length})` : ''}`],
                         ['everyone', 'Everyone'],
                         ['me', 'Just me'],
                         ['saved', `Saved${savedPosts.length ? ` (${savedPosts.length})` : ''}`],
@@ -5775,11 +5947,22 @@ export const App: React.FC = () => {
                         Your wall posts, likes, shares and photos appear here once you add them.
                       </p>
                     </>
+                  ) : feedScope === 'circle' ? (
+                    <>
+                      <h3 className="font-bold text-base">
+                        {circleFriends.length === 0 ? 'Your Circle is empty' : 'No recent posts in Your Circle'}
+                      </h3>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        {circleFriends.length === 0
+                          ? 'Open Friends & Circle and click ☆ Add to Circle on your closest connections to build your inner circle.'
+                          : 'Sync your friends to pull the latest posts from Your Circle.'}
+                      </p>
+                    </>
                   ) : (
                     <>
                       <h3 className="font-bold text-base">Your Neighborhood Feed is Ready</h3>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Add friends in <strong>Friends &amp; Webrings</strong>, then click{' '}
+                        Add friends in <strong>Friends &amp; Circle</strong>, then click{' '}
                         <strong>"Sync All Friends Now"</strong> above to pull their signed posts and
                         photos into your feed.
                       </p>

@@ -45,12 +45,43 @@ const MAX_EXTENSIONS = 50;
 export const KNOWN_WEBRING_HUB_EXTENSIONS: Record<string, number> = {
   'key-witness': 1,
   'webhook-sync': 1,
+  webring: 1,
 };
 
 export type WebringHubRequester = (
   url: string,
-  init: { method: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }
+  init: { method: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string>; timeoutMs?: number }
 ) => Promise<PublicJsonResponse>;
+
+export interface CommunityInfoLookup {
+  url: string;
+  title: string;
+  description: string;
+  bannerUrl: string;
+  memberCount: number;
+  hubCount: number;
+  joinPolicy: 'approval' | 'open';
+  publicDirectory: boolean;
+  publicSearch: boolean;
+  extensions: WebringHubExtensionInfo[];
+}
+
+export interface CommunityMemberEntry {
+  did: string;
+  siteUrl: string;
+  entryType: 'member' | 'hub';
+  handle: string;
+  displayName: string;
+  tagline: string;
+  bio: string;
+  location: string;
+  avatarUrl: string;
+  bannerUrl: string;
+  interests: string[];
+  visibility: string;
+  webringOptIn: boolean;
+  joinedAt: string;
+}
 
 export interface WebringHubServiceDeps {
   request?: WebringHubRequester;
@@ -228,6 +259,8 @@ export class WebringHubService {
   private request: WebringHubRequester;
   private fetchJson: JsonFetcher;
   private now: () => Date;
+  /** Short-lived member bearer sessions cached in memory only (never written to disk). */
+  private memberSessions = new Map<string, { token: string; expiresAtMs: number }>();
 
   constructor(private db: StudioDatabase, deps: WebringHubServiceDeps = {}) {
     // Throws ProxyUnavailableError (no request is made) when the saved proxy can't be unlocked
@@ -746,5 +779,305 @@ export class WebringHubService {
       outcome: o.outcome === 'stale' ? 'pinged' : o.outcome === 'blocked' || o.outcome === 'skipped' ? 'error' : o.outcome,
       ...(o.message ? { message: o.message } : {}),
     }));
+  }
+
+  // ---- Phase C4: Community Membership, Visibility, Sessions & Ring Navigation ----
+
+  public async lookupCommunity(rawUrl: string): Promise<CommunityInfoLookup> {
+    const url = normalizeWebringHubUrl(rawUrl);
+    const res = await this.request(`${url}/api/info`, { method: 'GET' });
+    const info = res.json as Record<string, unknown> | undefined;
+    if (res.status !== 200 || !info || typeof info !== 'object' || typeof info.title !== 'string') {
+      throw new Error(`${url} doesn't look like a Webring Hub (no /api/info).`);
+    }
+    return {
+      url,
+      title: str(info.title, 120) || url,
+      description: str(info.description, 600),
+      bannerUrl: str(info.bannerUrl, 500),
+      memberCount: typeof info.memberCount === 'number' ? info.memberCount : 0,
+      hubCount: typeof info.hubCount === 'number' ? info.hubCount : 0,
+      joinPolicy: info.joinPolicy === 'open' ? 'open' : 'approval',
+      publicDirectory: Boolean(info.publicDirectory),
+      publicSearch: Boolean(info.publicSearch),
+      extensions: parseWebringHubExtensions(info),
+    };
+  }
+
+  private async signCommunityAction(
+    hubUrl: string,
+    action: string,
+    extraSignedFields: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> {
+    const profile = this.db.getProfile();
+    const siteUrl = normalizeSiteUrl(profile.siteUrl);
+    const did = siteUrlToDidWeb(siteUrl);
+    const normalizedHub = normalizeSiteUrl(hubUrl);
+
+    const nonceRes = await this.request(`${hubUrl}/api/nonce`, { method: 'GET' });
+    const nonce = str((nonceRes.json as { nonce?: unknown } | undefined)?.nonce, 128);
+    if (nonceRes.status !== 200 || !nonce) {
+      throw new Error(errorMessage(nonceRes, `${hubUrl} did not issue a signing nonce`));
+    }
+    const createdAt = this.now().toISOString();
+    const payload: Record<string, unknown> = {
+      action,
+      siteUrl,
+      did,
+      hubUrl: normalizedHub,
+      nonce,
+      createdAt,
+      ...extraSignedFields,
+    };
+    const { publicKeyPem, privateKeyPem } = this.db.getKeys();
+    const keyRotations = this.db.getKeyRotations();
+    const signature = signWebringHubPayload(payload, privateKeyPem);
+    return {
+      ...payload,
+      signature,
+      ...(keyRotations.length > 0 ? { publicKeyPem, keyRotations } : {}),
+    };
+  }
+
+  public async joinCommunity(
+    rawUrl: string,
+    opts: { visibility?: 'private' | 'members' | 'public'; webringOptIn?: boolean; message?: string } = {}
+  ): Promise<WebringHubRecord> {
+    const url = normalizeWebringHubUrl(rawUrl);
+    let record = this.db.getWebringHubs().find((h) => h.url === url);
+    const info = await this.lookupCommunity(url);
+    const at = this.now().toISOString();
+    if (!record) {
+      record = {
+        url,
+        title: info.title,
+        addedAt: at,
+        listMe: false,
+        state: 'not-listed',
+        extensions: info.extensions,
+        infoCheckedAt: at,
+        memberCount: info.memberCount,
+        hubCount: info.hubCount,
+        joinPolicy: info.joinPolicy,
+        publicDirectory: info.publicDirectory,
+        publicSearch: info.publicSearch,
+        bannerUrl: info.bannerUrl,
+        description: info.description,
+      };
+      this.db.saveWebringHubs([...this.db.getWebringHubs(), record]);
+    }
+
+    const visibility = opts.visibility || 'members';
+    const webringOptIn = visibility === 'private' ? false : Boolean(opts.webringOptIn);
+    const cleanMsg = (opts.message || '').trim().slice(0, 500);
+    const extra: Record<string, unknown> = {
+      entryType: 'member',
+      visibility,
+      webringOptIn,
+      ...(cleanMsg ? { message: cleanMsg } : {}),
+    };
+    const signedBody = await this.signCommunityAction(url, 'join', extra);
+    const res = await this.request(`${url}/api/members/join`, { method: 'POST', body: signedBody });
+    const data = res.json as { status?: string; member?: { joinedAt?: string; visibility?: string; webringOptIn?: boolean } } | undefined;
+
+    if (res.status === 200 || res.status === 201 || res.status === 202) {
+      const isActive = data?.status === 'active';
+      return this.update(url, {
+        title: info.title,
+        description: info.description,
+        bannerUrl: info.bannerUrl,
+        memberCount: info.memberCount,
+        hubCount: info.hubCount,
+        joinPolicy: info.joinPolicy,
+        publicDirectory: info.publicDirectory,
+        publicSearch: info.publicSearch,
+        extensions: info.extensions,
+        infoCheckedAt: at,
+        membership: isActive ? 'member' : 'pending',
+        visibility,
+        webringOptIn,
+        listMe: isActive,
+        state: isActive ? 'listed' : 'not-listed',
+        ...(isActive ? { joinedAt: data?.member?.joinedAt || at, lastListedAt: at } : { requestedAt: at }),
+        lastError: undefined,
+      });
+    }
+    const msg = errorMessage(res, `${info.title} refused the join request`);
+    this.update(url, { lastError: msg });
+    throw new Error(msg);
+  }
+
+  public async setCommunityVisibility(
+    rawUrl: string,
+    visibility: 'private' | 'members' | 'public',
+    webringOptIn: boolean
+  ): Promise<WebringHubRecord> {
+    const record = this.find(rawUrl);
+    const effectiveOptIn = visibility === 'private' ? false : Boolean(webringOptIn);
+    const profile = this.db.getProfile();
+    const did = siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl));
+    const signedBody = await this.signCommunityAction(record.url, 'set-visibility', {
+      visibility,
+      webringOptIn: effectiveOptIn,
+    });
+    const res = await this.request(`${record.url}/api/members/${encodeURIComponent(did)}/visibility`, {
+      method: 'POST',
+      body: signedBody,
+    });
+    if (res.status !== 200) {
+      throw new Error(errorMessage(res, `Could not update visibility on ${record.title}`));
+    }
+    if (visibility === 'private') {
+      this.memberSessions.delete(record.url);
+    }
+    return this.update(record.url, {
+      visibility,
+      webringOptIn: effectiveOptIn,
+      lastError: undefined,
+    });
+  }
+
+  public async leaveCommunity(rawUrl: string): Promise<WebringHubRecord> {
+    const record = this.find(rawUrl);
+    this.memberSessions.delete(record.url);
+    const updated = await this.unlistSite(record.url);
+    return this.update(updated.url, {
+      membership: 'removed',
+      webringOptIn: false,
+      listMe: false,
+      state: 'not-listed',
+    });
+  }
+
+  public async refreshCommunityStatus(rawUrl: string): Promise<WebringHubRecord> {
+    const record = this.find(rawUrl);
+    const info = await this.lookupCommunity(record.url).catch(() => null);
+    const profile = this.db.getProfile();
+    const did = siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl));
+    const signedBody = await this.signCommunityAction(record.url, 'status');
+    const res = await this.request(`${record.url}/api/members/${encodeURIComponent(did)}/status`, {
+      method: 'POST',
+      body: signedBody,
+    });
+    const data = res.json as { status?: string; visibility?: string; webringOptIn?: boolean; joinedAt?: string } | undefined;
+    const at = this.now().toISOString();
+    const patch: Partial<WebringHubRecord> = {
+      ...(info
+        ? {
+            title: info.title,
+            description: info.description,
+            bannerUrl: info.bannerUrl,
+            memberCount: info.memberCount,
+            hubCount: info.hubCount,
+            joinPolicy: info.joinPolicy,
+            publicDirectory: info.publicDirectory,
+            publicSearch: info.publicSearch,
+            extensions: info.extensions,
+            infoCheckedAt: at,
+          }
+        : {}),
+    };
+    if (res.status === 200 && data) {
+      if (data.status === 'active') {
+        patch.membership = 'member';
+        patch.listMe = true;
+        patch.state = 'listed';
+        if (data.visibility === 'private' || data.visibility === 'members' || data.visibility === 'public') {
+          patch.visibility = data.visibility;
+        }
+        patch.webringOptIn = Boolean(data.webringOptIn);
+        if (data.joinedAt) patch.joinedAt = data.joinedAt;
+      } else if (data.status === 'pending') {
+        patch.membership = 'pending';
+        patch.listMe = false;
+      } else {
+        patch.membership = record.membership === 'pending' ? 'rejected' : 'none';
+        patch.listMe = false;
+        patch.state = 'not-listed';
+      }
+    }
+    return this.update(record.url, patch);
+  }
+
+  public async getMemberSession(rawUrl: string, forceRefresh = false): Promise<string> {
+    const record = this.find(rawUrl);
+    const nowMs = this.now().getTime();
+    const cached = this.memberSessions.get(record.url);
+    if (!forceRefresh && cached && cached.expiresAtMs - nowMs > 5 * 60 * 1000) {
+      return cached.token;
+    }
+    const signedBody = await this.signCommunityAction(record.url, 'session');
+    const res = await this.request(`${record.url}/api/members/session`, {
+      method: 'POST',
+      body: signedBody,
+    });
+    const data = res.json as { token?: string; expiresAt?: string } | undefined;
+    if (res.status !== 200 || !data?.token) {
+      throw new Error(errorMessage(res, `Could not start a member session on ${record.title}`));
+    }
+    const expMs = data.expiresAt ? Date.parse(data.expiresAt) : nowMs + 3600 * 1000;
+    this.memberSessions.set(record.url, {
+      token: data.token,
+      expiresAtMs: Number.isFinite(expMs) ? expMs : nowMs + 3600 * 1000,
+    });
+    return data.token;
+  }
+
+  private async memberGet(hubUrl: string, pathAndQuery: string): Promise<PublicJsonResponse> {
+    const token = await this.getMemberSession(hubUrl, false);
+    const res = await this.request(`${hubUrl}${pathAndQuery}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      this.memberSessions.delete(hubUrl);
+      const freshToken = await this.getMemberSession(hubUrl, true);
+      return this.request(`${hubUrl}${pathAndQuery}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${freshToken}` },
+      });
+    }
+    return res;
+  }
+
+  public async navigateCommunity(
+    rawUrl: string,
+    dir: 'next' | 'prev' | 'random',
+    fromDid?: string
+  ): Promise<{ member: CommunityMemberEntry; position: number; total: number }> {
+    const record = this.find(rawUrl);
+    const q = fromDid ? `?from=${encodeURIComponent(fromDid)}` : '';
+    const res = await this.memberGet(record.url, `/api/members/ring/${dir}${q}`);
+    const data = res.json as { member?: CommunityMemberEntry; position?: number; total?: number } | undefined;
+    if (res.status !== 200 || !data?.member) {
+      throw new Error(errorMessage(res, `Could not browse ${record.title}`));
+    }
+    return {
+      member: data.member,
+      position: Number(data.position || 1),
+      total: Number(data.total || 1),
+    };
+  }
+
+  public async listCommunityMembers(
+    rawUrl: string,
+    opts: { q?: string; type?: 'member' | 'hub' | 'all'; limit?: number; offset?: number } = {}
+  ): Promise<{ total: number; members: CommunityMemberEntry[] }> {
+    const record = this.find(rawUrl);
+    const params = new URLSearchParams();
+    if (opts.q) params.set('q', opts.q);
+    if (opts.type && opts.type !== 'all') params.set('type', opts.type);
+    if (opts.limit) params.set('limit', String(opts.limit));
+    if (opts.offset) params.set('offset', String(opts.offset));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await this.memberGet(record.url, `/api/members${qs}`);
+    const data = res.json as { total?: number; members?: CommunityMemberEntry[] } | undefined;
+    if (res.status !== 200 || !data) {
+      throw new Error(errorMessage(res, `Could not load members of ${record.title}`));
+    }
+    return {
+      total: Number(data.total || 0),
+      members: Array.isArray(data.members) ? data.members : [],
+    };
   }
 }

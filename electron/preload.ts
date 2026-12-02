@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld('studioApi', {
   },
   setFriendVisibility: (friendId: string, visibility: 'private' | 'public') =>
     ipcRenderer.invoke('studio:set-friend-visibility', friendId, visibility),
+  setFriendCircle: (friendId: string, inCircle: boolean) =>
+    ipcRenderer.invoke('studio:set-friend-circle', friendId, inCircle),
   deleteFriend: (friendId: string) => ipcRenderer.invoke('studio:delete-friend', friendId),
   setModeration: (siteUrl: string, action: 'mute' | 'block' | null) =>
     ipcRenderer.invoke('studio:set-moderation', siteUrl, action),
@@ -111,6 +113,21 @@ contextBridge.exposeInMainWorld('studioApi', {
   setWebringHubPingEnabled: (url: string, enabled: boolean) =>
     ipcRenderer.invoke('studio:webring-hub-set-ping-enabled', url, enabled),
   pingWebringHubsNow: () => ipcRenderer.invoke('studio:webring-hub-ping-now'),
+  communityLookup: (url: string) => ipcRenderer.invoke('studio:community-lookup', url),
+  communityJoin: (
+    url: string,
+    opts?: { visibility?: 'private' | 'members' | 'public'; webringOptIn?: boolean; message?: string }
+  ) => ipcRenderer.invoke('studio:community-join', url, opts),
+  communitySetVisibility: (url: string, visibility: 'private' | 'members' | 'public', webringOptIn: boolean) =>
+    ipcRenderer.invoke('studio:community-set-visibility', url, visibility, webringOptIn),
+  communityLeave: (url: string) => ipcRenderer.invoke('studio:community-leave', url),
+  communityRefreshStatus: (url: string) => ipcRenderer.invoke('studio:community-refresh-status', url),
+  communityNavigate: (url: string, dir: 'next' | 'prev' | 'random', fromDid?: string) =>
+    ipcRenderer.invoke('studio:community-navigate', url, dir, fromDid),
+  communityMembers: (
+    url: string,
+    opts?: { q?: string; type?: 'member' | 'hub' | 'all'; limit?: number; offset?: number }
+  ) => ipcRenderer.invoke('studio:community-members', url, opts),
   getCachedHubFeed: (url: string, options?: { before?: string; limit?: number; contentType?: string }) =>
     ipcRenderer.invoke('studio:hub-feed-get-cached', url, options),
   fetchHubFeed: (url: string, options?: { before?: string; limit?: number; contentType?: string }) =>
