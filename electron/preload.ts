@@ -8,8 +8,10 @@ contextBridge.exposeInMainWorld('studioApi', {
   switchPersona: (personaId: string) => ipcRenderer.invoke('studio:switch-persona', personaId),
   updatePersonaLabel: (personaId: string, label: string) =>
     ipcRenderer.invoke('studio:update-persona-label', personaId, label),
-  deletePersona: (personaId: string, deleteFiles?: boolean) =>
-    ipcRenderer.invoke('studio:delete-persona', personaId, deleteFiles),
+  getPersonaDeletePlan: (personaId: string) =>
+    ipcRenderer.invoke('studio:get-persona-delete-plan', personaId),
+  deletePersona: (personaId: string, options?: unknown) =>
+    ipcRenderer.invoke('studio:delete-persona', personaId, options),
   updateProfile: (updates: unknown, options?: { allowPlaintext?: boolean }) =>
     ipcRenderer.invoke('studio:update-profile', updates, options),
   createAlbum: (input: unknown) => ipcRenderer.invoke('studio:create-album', input),
@@ -167,6 +169,7 @@ contextBridge.exposeInMainWorld('studioApi', {
   setupCheckLive: () => ipcRenderer.invoke('studio:setup-check-live'),
   setupDismiss: (dismissed: boolean) => ipcRenderer.invoke('studio:setup-dismiss', dismissed),
   openPath: (targetPath: string) => ipcRenderer.invoke('studio:open-path', targetPath),
+  copyText: (text: string) => ipcRenderer.invoke('studio:copy-text', text),
   getMcpInfo: () => ipcRenderer.invoke('studio:get-mcp-info'),
   setMcpReadOnly: (enabled: boolean) => ipcRenderer.invoke('studio:set-mcp-read-only', enabled),
   setMcpPrivateData: (enabled: boolean) => ipcRenderer.invoke('studio:set-mcp-private-data', enabled),

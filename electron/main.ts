@@ -30,6 +30,11 @@ import { checkExportFolder, ExportFolderRefusedError } from './services/siteGene
 import { spkiFingerprint, STORED_SECRET_PLACEHOLDER } from './db/database';
 import { AtprotoBridge } from './services/atprotoBridge';
 import {
+  executePersonaCleanup,
+  inspectPersonaCleanupTargets,
+  PersonaCleanupOptions,
+} from './services/personaCleanup';
+import {
   ActivityPubBridge,
   buildActorId,
   buildCreateNoteActivity,
@@ -913,11 +918,64 @@ function registerIpcHandlers() {
     return personaManager.updatePersonaLabel(personaId, label);
   });
 
-  ipcMain.handle('studio:delete-persona', async (_e, personaId: string) => {
-    const result = personaManager.deletePersona(personaId);
-    await applyWindowProxy();
-    return result;
+  ipcMain.handle('studio:get-persona-delete-plan', async (_e, personaId: string) => {
+    return personaManager.withPersonaContext(String(personaId || ''), async (ctx) => {
+      return inspectPersonaCleanupTargets(ctx);
+    });
   });
+
+  ipcMain.handle(
+    'studio:delete-persona',
+    async (_e, personaId: string, optionsOrBool?: PersonaCleanupOptions | boolean) => {
+      const id = String(personaId || '');
+      const opts: PersonaCleanupOptions =
+        optionsOrBool && typeof optionsOrBool === 'object'
+          ? optionsOrBool
+          : { deleteLocalPersona: id !== 'default' };
+
+      const shouldRunCleanup = Boolean(
+        opts.deleteRelay ||
+          opts.deleteGitHub ||
+          opts.deleteRemoteHost ||
+          opts.deleteLocalFolder ||
+          opts.unlistHubs ||
+          opts.unregisterApMailbox
+      );
+
+      let cleanupResults: Array<{ target: string; ok: boolean; message: string }> = [];
+      let allSucceeded = true;
+
+      if (shouldRunCleanup) {
+        const res = await personaManager.withPersonaContext(id, async (ctx) =>
+          executePersonaCleanup(ctx, apBridge, opts)
+        );
+        cleanupResults = res.results;
+        allSucceeded = res.allSucceeded;
+      }
+
+      const wantDeleteLocal = opts.deleteLocalPersona !== false && id !== 'default';
+      const abortOnError = opts.abortLocalDeleteOnRemoteError !== false;
+
+      if (wantDeleteLocal && (allSucceeded || !abortOnError)) {
+        const deleted = personaManager.deletePersona(id);
+        await applyWindowProxy();
+        return {
+          ok: allSucceeded,
+          localDeleted: true,
+          results: cleanupResults,
+          ...deleted,
+        };
+      }
+
+      const listed = personaManager.listPersonas();
+      return {
+        ok: allSucceeded,
+        localDeleted: false,
+        results: cleanupResults,
+        ...listed,
+      };
+    }
+  );
 
   // allowPlaintext: the user agreed to store a new password or token unencrypted (no keychain)
   ipcMain.handle('studio:update-profile', (_e, updates, options?: { allowPlaintext?: boolean }) => {
@@ -1718,6 +1776,11 @@ function registerIpcHandlers() {
       throw new Error("Studio only opens this persona's export, preview, media and log folders.");
     }
     await shell.openPath(resolved);
+    return { ok: true };
+  });
+
+  ipcMain.handle('studio:copy-text', (_e, text: string) => {
+    clipboard.writeText(String(text ?? ''));
     return { ok: true };
   });
 

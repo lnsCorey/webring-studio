@@ -30,11 +30,38 @@ export interface PublishResult {
   hostKeyMismatch?: { host: string; port: number; expectedFingerprint: string; presentedFingerprint: string };
 }
 
+export type GitHubUnpublishMode = 'disable-only' | 'disable-and-wipe' | 'delete-repo' | 'tombstone';
+
 export interface UnpublishResult {
   success: boolean;
-  method: 'github' | 'remote' | 'relay';
+  method: 'github' | 'remote' | 'relay' | 'local';
   removedFiles: number;
   message: string;
+}
+
+/**
+ * Minimal blank tombstone documents used when a user chooses to void their remote content
+ * (or as a fallback when a host refuses file deletion).
+ */
+export function buildBlankTombstoneFiles(): Array<{ path: string; content: Buffer }> {
+  const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Site Removed</title></head>
+<body style="font-family:system-ui,sans-serif;padding:3rem;text-align:center;color:#64748b;background:#0f172a;">
+<p>This site has been removed by its owner.</p>
+</body>
+</html>
+`;
+  const removedAt = new Date().toISOString();
+  return [
+    { path: 'index.html', content: Buffer.from(html, 'utf8') },
+    { path: '.well-known/did.json', content: Buffer.from(JSON.stringify({ id: '', removed: true, removedAt }, null, 2), 'utf8') },
+    { path: 'api/manifest.json', content: Buffer.from(JSON.stringify({ schemaVersion: '1.0.0', removed: true, removedAt, files: {} }, null, 2), 'utf8') },
+    { path: 'api/profile.json', content: Buffer.from(JSON.stringify({ removed: true, removedAt }, null, 2), 'utf8') },
+    { path: 'api/items.json', content: Buffer.from(JSON.stringify({ removed: true, removedAt, items: [] }, null, 2), 'utf8') },
+    { path: 'api/albums.json', content: Buffer.from(JSON.stringify({ removed: true, removedAt, albums: [] }, null, 2), 'utf8') },
+    { path: 'api/connections.json', content: Buffer.from(JSON.stringify({ removed: true, removedAt, friends: [], rings: [] }, null, 2), 'utf8') },
+  ];
 }
 
 export interface RelayInfoResult {
@@ -1001,46 +1028,224 @@ export class SitePublisher {
    * unlucky request.
    */
   /**
-   * Safely disables GitHub Pages on the previously configured repo so the old site and its
-   * `/.well-known/did.json` are taken offline without deleting the user's repository.
+   * Takes a GitHub Pages site offline and optionally wipes Studio-managed files from the branch,
+   * overwrites them with blank tombstones, or deletes the entire GitHub repository.
    */
-  public async unpublishGitHubPages(settings: PublishSettings): Promise<UnpublishResult> {
+  public async unpublishGitHubPages(
+    rawSettings: PublishSettings,
+    options?: { mode?: GitHubUnpublishMode }
+  ): Promise<UnpublishResult> {
+    assertNetworkAllowed();
+    const db = this.generator.database;
+    const settings = db.withStoredCredentials(rawSettings);
     const owner = (settings.githubOwner || '').trim();
     const repo = (settings.githubRepo || '').trim();
     const token = (settings.githubToken || '').trim();
+    const branch = (settings.githubBranch || 'main').trim() || 'main';
+    const mode: GitHubUnpublishMode = options?.mode || 'disable-only';
     if (!owner || !repo || !token) {
       return {
         success: false,
         method: 'github',
         removedFiles: 0,
-        message: 'GitHub owner, repository, and access token are required to disable the old GitHub Pages site.',
+        message: 'GitHub owner, repository, and access token are required to clean up the GitHub Pages site.',
       };
     }
+
+    const destination = `github://${owner}/${repo}@${branch}`;
+    const repoPath = `/repos/${owner}/${repo}`;
+
     try {
-      const res = await this.githubRequest(token, `/repos/${owner}/${repo}/pages`, 'DELETE');
-      if (res.status === 204 || res.status === 404) {
+      // Optional full repository deletion
+      if (mode === 'delete-repo') {
+        const delRes = await this.githubRequest(token, repoPath, 'DELETE');
+        if (delRes.status === 204 || delRes.status === 404) {
+          db.clearPublishLedger(destination);
+          return {
+            success: true,
+            method: 'github',
+            removedFiles: 0,
+            message:
+              delRes.status === 404
+                ? `GitHub repository ${owner}/${repo} was already deleted.`
+                : `Permanently deleted GitHub repository ${owner}/${repo}.`,
+          };
+        }
+        if (delRes.status !== 403) {
+          return {
+            success: false,
+            method: 'github',
+            removedFiles: 0,
+            message: `Could not delete GitHub repository ${owner}/${repo} (HTTP ${delRes.status}${this.githubErrorDetail(delRes.body)}).`,
+          };
+        }
+        // Token lacks Administration: Read & Write — fall back to disable Pages + wipe branch files
+        const fallback = await this.unpublishGitHubPages(settings, { mode: 'disable-and-wipe' });
+        return {
+          ...fallback,
+          message: fallback.success
+            ? `Token lacked repo-delete permission; fell back to disabling Pages and removing Studio files. ${fallback.message}`
+            : `Token lacked repo-delete permission and fallback cleanup failed: ${fallback.message}`,
+        };
+      }
+
+      // Disable GitHub Pages first
+      const pagesRes = await this.githubRequest(token, `${repoPath}/pages`, 'DELETE');
+      const pagesDisabled = pagesRes.status === 204 || pagesRes.status === 404;
+      if (!pagesDisabled && mode === 'disable-only') {
+        return {
+          success: false,
+          method: 'github',
+          removedFiles: 0,
+          message: `Could not disable GitHub Pages for ${owner}/${repo} (HTTP ${pagesRes.status}${this.githubErrorDetail(pagesRes.body)}).`,
+        };
+      }
+      if (mode === 'disable-only') {
         return {
           success: true,
           method: 'github',
           removedFiles: 0,
           message:
-            res.status === 404
+            pagesRes.status === 404
               ? `GitHub Pages was already disabled for ${owner}/${repo}.`
               : `Disabled GitHub Pages for ${owner}/${repo} (your repository and commit history were preserved).`,
         };
       }
+
+      // Branch wipe or blank tombstone commit via Git Data API
+      const refRes = await this.githubRequest(token, `${repoPath}/git/ref/heads/${encodeURIComponent(branch)}`);
+      if (refRes.status === 404) {
+        db.clearPublishLedger(destination);
+        return {
+          success: true,
+          method: 'github',
+          removedFiles: 0,
+          message: `Disabled GitHub Pages for ${owner}/${repo} (branch "${branch}" has no files).`,
+        };
+      }
+      if (refRes.status !== 200) {
+        return {
+          success: false,
+          method: 'github',
+          removedFiles: 0,
+          message: `Could not read branch "${branch}" on ${owner}/${repo} (HTTP ${refRes.status}${this.githubErrorDetail(refRes.body)}).`,
+        };
+      }
+      const baseCommitSha = (refRes.body as { object: { sha: string } }).object.sha;
+      const commitRes = await this.githubRequest(token, `${repoPath}/git/commits/${baseCommitSha}`);
+      if (commitRes.status !== 200) {
+        return {
+          success: false,
+          method: 'github',
+          removedFiles: 0,
+          message: `Could not read base commit on ${owner}/${repo} (HTTP ${commitRes.status}).`,
+        };
+      }
+      const baseTreeSha = (commitRes.body as { tree: { sha: string } }).tree.sha;
+      const treeRes = await this.githubRequest(token, `${repoPath}/git/trees/${baseTreeSha}?recursive=1`);
+      const remoteBlobs = new Set<string>();
+      if (treeRes.status === 200) {
+        const body = treeRes.body as { tree?: Array<{ path: string; type: string }> };
+        for (const entry of body.tree || []) {
+          if (entry.type === 'blob') remoteBlobs.add(entry.path);
+        }
+      }
+
+      const ledgerPaths = [...db.getPublishLedger(destination).keys()];
+      const managedPaths = new Set<string>(
+        filterSafeManagedPaths(ledgerPaths.length > 0 ? ledgerPaths : [...SAFE_ROOT_STUDIO_FILES])
+      );
+      for (const blobPath of remoteBlobs) {
+        if (STUDIO_OWNED_PREFIXES.some((prefix) => blobPath.startsWith(prefix))) {
+          managedPaths.add(blobPath);
+        }
+      }
+
+      const treeEntries: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
+      let affectedCount = 0;
+
+      if (mode === 'tombstone') {
+        const tombstones = buildBlankTombstoneFiles();
+        const tombstonePaths = new Set(tombstones.map((f) => f.path));
+        for (const t of tombstones) {
+          const blobRes = await this.githubRequest(token, `${repoPath}/git/blobs`, 'POST', {
+            content: t.content.toString('base64'),
+            encoding: 'base64',
+          });
+          if (blobRes.status !== 201) {
+            throw new Error(`Failed to upload tombstone "${t.path}" (HTTP ${blobRes.status}).`);
+          }
+          treeEntries.push({
+            path: t.path,
+            mode: '100644',
+            type: 'blob',
+            sha: (blobRes.body as { sha: string }).sha,
+          });
+          affectedCount++;
+        }
+        // Remove any other Studio-managed files so no old photos/archives remain
+        for (const rel of managedPaths) {
+          if (!tombstonePaths.has(rel) && remoteBlobs.has(rel)) {
+            treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
+            affectedCount++;
+          }
+        }
+      } else {
+        for (const rel of managedPaths) {
+          if (remoteBlobs.has(rel)) {
+            treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
+            affectedCount++;
+          }
+        }
+      }
+
+      if (treeEntries.length > 0) {
+        const newTreeRes = await this.githubRequest(token, `${repoPath}/git/trees`, 'POST', {
+          base_tree: baseTreeSha,
+          tree: treeEntries,
+        });
+        if (newTreeRes.status !== 201) {
+          throw new Error(`Failed to build cleanup tree (HTTP ${newTreeRes.status}${this.githubErrorDetail(newTreeRes.body)}).`);
+        }
+        const newCommitRes = await this.githubRequest(token, `${repoPath}/git/commits`, 'POST', {
+          message:
+            mode === 'tombstone'
+              ? 'Void Webring Studio site content (tombstone)'
+              : 'Remove Webring Studio published site files',
+          tree: (newTreeRes.body as { sha: string }).sha,
+          parents: [baseCommitSha],
+        });
+        if (newCommitRes.status !== 201) {
+          throw new Error(`Failed to create cleanup commit (HTTP ${newCommitRes.status}).`);
+        }
+        const updateRefRes = await this.githubRequest(
+          token,
+          `${repoPath}/git/refs/heads/${encodeURIComponent(branch)}`,
+          'PATCH',
+          { sha: (newCommitRes.body as { sha: string }).sha }
+        );
+        if (updateRefRes.status !== 200) {
+          throw new Error(`Failed to update branch "${branch}" (HTTP ${updateRefRes.status}).`);
+        }
+      }
+
+      db.clearPublishLedger(destination);
+      const pagesNote = pagesDisabled ? 'Disabled GitHub Pages and ' : '';
       return {
-        success: false,
+        success: true,
         method: 'github',
-        removedFiles: 0,
-        message: `Could not disable GitHub Pages for ${owner}/${repo} (HTTP ${res.status}${this.githubErrorDetail(res.body)}).`,
+        removedFiles: affectedCount,
+        message:
+          mode === 'tombstone'
+            ? `${pagesNote}replaced ${owner}/${repo}@${branch} with blank tombstone documents (${affectedCount} file(s) updated/removed).`
+            : `${pagesNote}removed ${affectedCount} Webring Studio file(s) from ${owner}/${repo}@${branch}.`,
       };
     } catch (err: unknown) {
       return {
         success: false,
         method: 'github',
         removedFiles: 0,
-        message: `Failed to disable GitHub Pages: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Failed to clean up GitHub Pages: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }
@@ -1048,8 +1253,14 @@ export class SitePublisher {
   /**
    * Safely deletes only Studio-managed files (recorded in the publish ledger) from the previously
    * configured SFTP/FTP web host so unrelated files in the remote directory are never touched.
+   * Supports explicit tombstone mode or automatic fallback to blank tombstones if deletion fails.
    */
-  public async unpublishRemoteHost(settings: PublishSettings): Promise<UnpublishResult> {
+  public async unpublishRemoteHost(
+    rawSettings: PublishSettings,
+    options?: { fallbackTombstone?: boolean; mode?: 'delete' | 'tombstone' }
+  ): Promise<UnpublishResult> {
+    const db = this.generator.database;
+    const settings = db.withStoredCredentials(rawSettings);
     if (!settings.host?.trim() || !settings.username?.trim()) {
       return {
         success: false,
@@ -1058,7 +1269,6 @@ export class SitePublisher {
         message: 'SFTP/FTP host and username are required to remove the old web host site.',
       };
     }
-    const db = this.generator.database;
     const mode = settings.protocol === 'sftp' ? 'sftp' : 'ftp';
     const port = settings.port || (mode === 'sftp' ? 22 : 21);
     const root = (settings.remotePath || '/').replace(/\/+$/, '') || '';
@@ -1068,6 +1278,8 @@ export class SitePublisher {
     const targets = filterSafeManagedPaths(
       ledgerPaths.length > 0 ? ledgerPaths : [...SAFE_ROOT_STUDIO_FILES]
     );
+    const tombstoneOnly = options?.mode === 'tombstone';
+    const fallbackTombstone = options?.fallbackTombstone !== false;
 
     if (mode === 'sftp') {
       const sftp = new SftpClient();
@@ -1098,12 +1310,27 @@ export class SitePublisher {
             verifyOrPinSftpHostKey(db, settings.host, port, hashedKey).accepted,
         });
         let removed = 0;
-        for (const rel of targets) {
-          try {
-            await sftp.delete(remote(rel), true);
-            removed++;
-          } catch {
-            // File may already be absent on the remote host
+        let failedDeletes = 0;
+        if (!tombstoneOnly) {
+          for (const rel of targets) {
+            try {
+              await sftp.delete(remote(rel), true);
+              removed++;
+            } catch {
+              failedDeletes++;
+            }
+          }
+        }
+        let voided = 0;
+        if (tombstoneOnly || (fallbackTombstone && removed === 0 && failedDeletes > 0)) {
+          for (const t of buildBlankTombstoneFiles()) {
+            const targetPath = remote(t.path);
+            const parentDir = path.posix.dirname(targetPath);
+            if (parentDir && parentDir !== '/' && parentDir !== '.') {
+              await sftp.mkdir(parentDir, true).catch(() => undefined);
+            }
+            await sftp.put(t.content, targetPath);
+            voided++;
           }
         }
         await sftp.end();
@@ -1111,8 +1338,11 @@ export class SitePublisher {
         return {
           success: true,
           method: 'remote',
-          removedFiles: removed,
-          message: `Removed ${removed} Webring Studio file(s) from ${settings.host}:${root || '/'}.`,
+          removedFiles: removed + voided,
+          message:
+            voided > 0
+              ? `Overwrote ${voided} core file(s) with blank tombstones on ${settings.host}:${root || '/'}.`
+              : `Removed ${removed} Webring Studio file(s) from ${settings.host}:${root || '/'}.`,
         };
       } catch (err: unknown) {
         await sftp.end().catch(() => undefined);
@@ -1129,12 +1359,28 @@ export class SitePublisher {
     try {
       await client.access(ftpAccessOptions(settings, port));
       let removed = 0;
-      for (const rel of targets) {
-        try {
-          await client.remove(remote(rel));
-          removed++;
-        } catch {
-          // File may already be absent
+      let failedDeletes = 0;
+      if (!tombstoneOnly) {
+        for (const rel of targets) {
+          try {
+            await client.remove(remote(rel));
+            removed++;
+          } catch {
+            failedDeletes++;
+          }
+        }
+      }
+      let voided = 0;
+      if (tombstoneOnly || (fallbackTombstone && removed === 0 && failedDeletes > 0)) {
+        const { Readable } = await import('stream');
+        for (const t of buildBlankTombstoneFiles()) {
+          const targetPath = remote(t.path);
+          const parentDir = path.posix.dirname(targetPath);
+          if (parentDir && parentDir !== '/' && parentDir !== '.') {
+            await client.ensureDir(parentDir).catch(() => undefined);
+          }
+          await client.uploadFrom(Readable.from(t.content), targetPath);
+          voided++;
         }
       }
       client.close();
@@ -1142,8 +1388,11 @@ export class SitePublisher {
       return {
         success: true,
         method: 'remote',
-        removedFiles: removed,
-        message: `Removed ${removed} Webring Studio file(s) from ${settings.host}:${root || '/'}.`,
+        removedFiles: removed + voided,
+        message:
+          voided > 0
+            ? `Overwrote ${voided} core file(s) with blank tombstones on ${settings.host}:${root || '/'}.`
+            : `Removed ${removed} Webring Studio file(s) from ${settings.host}:${root || '/'}.`,
       };
     } catch (err: unknown) {
       client.close();
@@ -1154,6 +1403,225 @@ export class SitePublisher {
         message: `FTP cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
+  }
+
+  /**
+   * Releases a Community Relay slot using an Ed25519-signed `POST /api/ext/relay/v1/release`.
+   * If talking to an older Hub Relay that doesn't yet implement `v1/release`, automatically falls
+   * back to deleting all managed files via `POST /api/ext/relay/v1/files` (or uploading blank tombstones).
+   */
+  public async unpublishRelay(
+    settings: PublishSettings,
+    options?: { mode?: 'release' | 'tombstone' }
+  ): Promise<UnpublishResult> {
+    assertNetworkAllowed();
+    const base = (settings.relayUrl || '').trim().replace(/\/+$/, '');
+    const handle = (settings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    if (!base || !handle) {
+      return {
+        success: false,
+        method: 'relay',
+        removedFiles: 0,
+        message: 'Community Relay URL and handle are required.',
+      };
+    }
+
+    const db = this.generator.database;
+    const destination = `relay:${base}|${handle}`;
+    const { publicKeyPem, privateKeyPem } = db.getKeys();
+    const keyRotations = db.getKeyRotations();
+    const hasRot = Array.isArray(keyRotations) && keyRotations.length > 0;
+    const timestamp = new Date().toISOString();
+
+    // Explicit tombstone mode: overwrite core files and delete the rest via v1/files
+    if (options?.mode === 'tombstone') {
+      return this.voidRelayWithTombstones(base, handle, destination, db, privateKeyPem, publicKeyPem, keyRotations);
+    }
+
+    // Preferred path: owner-signed slot release (deletes all files + frees handle)
+    const signable = { handle, timestamp, action: 'release' };
+    const signature = crypto
+      .sign(null, Buffer.from(canonicalizeJson(signable), 'utf8'), privateKeyPem)
+      .toString('base64url');
+    try {
+      const res = await fetch(`${base}/api/ext/relay/v1/release`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'webring-studio' },
+        body: JSON.stringify({
+          ...signable,
+          signature,
+          ...(hasRot ? { publicKeyPem, keyRotations } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (res.ok && data.ok) {
+        const prevCount = db.getPublishLedger(destination).size;
+        db.clearPublishLedger(destination);
+        return {
+          success: true,
+          method: 'relay',
+          removedFiles: prevCount,
+          message: `Released Community Relay slot ${base}/${handle} and removed all hosted files.`,
+        };
+      }
+      if (res.status === 404 && String(data.error || '') === 'slot_not_found') {
+        db.clearPublishLedger(destination);
+        return {
+          success: true,
+          method: 'relay',
+          removedFiles: 0,
+          message: `Community Relay slot ${base}/${handle} was already removed.`,
+        };
+      }
+      // Older Hub without v1/release route: fall back to v1/files deletePaths / tombstones
+      if (res.status === 404 || res.status === 405) {
+        return this.voidRelayWithTombstones(base, handle, destination, db, privateKeyPem, publicKeyPem, keyRotations);
+      }
+      return {
+        success: false,
+        method: 'relay',
+        removedFiles: 0,
+        message: String(data.message || `Community Relay release failed (HTTP ${res.status}).`),
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        method: 'relay',
+        removedFiles: 0,
+        message: `Community Relay cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  private async voidRelayWithTombstones(
+    base: string,
+    handle: string,
+    destination: string,
+    db: StudioDatabase,
+    privateKeyPem: string,
+    publicKeyPem: string,
+    keyRotations: KeyRotationEntry[]
+  ): Promise<UnpublishResult> {
+    const ledgerPaths = [...db.getPublishLedger(destination).keys()];
+    const tombstones = buildBlankTombstoneFiles();
+    const tombstonePaths = new Set(tombstones.map((t) => t.path));
+    const deletePaths = filterSafeManagedPaths(
+      ledgerPaths.length > 0 ? ledgerPaths : [...SAFE_ROOT_STUDIO_FILES]
+    ).filter((p) => !tombstonePaths.has(p));
+
+    const files = tombstones.map((t) => ({
+      path: t.path,
+      sha256: crypto.createHash('sha256').update(t.content).digest('hex'),
+      contentBase64: t.content.toString('base64'),
+    }));
+
+    const payload = buildSignedRelayUpload({
+      handle,
+      files,
+      deletePaths,
+      privateKeyPem,
+      publicKeyPem,
+      keyRotations,
+    });
+
+    try {
+      const res = await fetch(`${base}/api/ext/relay/v1/files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'webring-studio' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok || !data.ok) {
+        return {
+          success: false,
+          method: 'relay',
+          removedFiles: 0,
+          message: String(data.message || `Community Relay voiding failed (HTTP ${res.status}).`),
+        };
+      }
+      db.clearPublishLedger(destination);
+      return {
+        success: true,
+        method: 'relay',
+        removedFiles: deletePaths.length + files.length,
+        message: `Voided Community Relay site ${base}/${handle} with blank tombstones and removed ${deletePaths.length} file(s).`,
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        method: 'relay',
+        removedFiles: 0,
+        message: `Community Relay voiding failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Safely removes Studio-exported files from a local export folder (only if the folder
+   * contains Studio's `.webring-studio-export` marker so arbitrary user folders are never touched).
+   */
+  public unpublishLocalFolder(exportPath: string): UnpublishResult {
+    const dir = (exportPath || '').trim();
+    if (!dir || !fs.existsSync(dir)) {
+      return {
+        success: true,
+        method: 'local',
+        removedFiles: 0,
+        message: 'Local export folder was already absent.',
+      };
+    }
+    const markerPath = path.join(dir, '.webring-studio-export');
+    if (!fs.existsSync(markerPath)) {
+      return {
+        success: false,
+        method: 'local',
+        removedFiles: 0,
+        message: `Skipped "${dir}" because it does not have a .webring-studio-export marker.`,
+      };
+    }
+    const db = this.generator.database;
+    const destination = `local://${path.resolve(dir)}`;
+    const ledgerPaths = [...db.getPublishLedger(destination).keys()];
+    const targets = filterSafeManagedPaths(
+      ledgerPaths.length > 0 ? ledgerPaths : [...SAFE_ROOT_STUDIO_FILES]
+    );
+    let removed = 0;
+    const rootResolved = path.resolve(dir);
+    for (const rel of targets) {
+      const full = path.resolve(dir, rel);
+      if (!full.startsWith(rootResolved + path.sep)) continue;
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+        try {
+          fs.unlinkSync(full);
+          removed++;
+        } catch {
+          // Ignore locked files
+        }
+      }
+    }
+    // Remove Studio-owned subdirectories if empty
+    for (const sub of ['api/archive', 'api/rings', 'api', 'media/albums', 'media', 'albums', 'rings', '.well-known']) {
+      const subFull = path.resolve(dir, sub);
+      if (subFull.startsWith(rootResolved + path.sep) && fs.existsSync(subFull)) {
+        try {
+          if (fs.readdirSync(subFull).length === 0) fs.rmdirSync(subFull);
+        } catch {
+          // Non-empty or locked
+        }
+      }
+    }
+    try {
+      fs.unlinkSync(markerPath);
+    } catch {
+      // Ignore
+    }
+    db.clearPublishLedger(destination);
+    return {
+      success: true,
+      method: 'local',
+      removedFiles: removed,
+      message: `Removed ${removed} Studio-exported file(s) from ${dir}.`,
+    };
   }
 
   /**
@@ -1399,66 +1867,6 @@ export class SitePublisher {
         destination: siteUrl,
         filesPublished: 0,
         message: `Community Relay publish failed: ${err instanceof Error ? err.message : String(err)}`,
-      };
-    }
-  }
-
-  /**
-   * Removes previously published Studio files from a Community Relay slot when switching hosts.
-   */
-  public async unpublishRelay(settings: PublishSettings): Promise<UnpublishResult> {
-    assertNetworkAllowed();
-    const base = (settings.relayUrl || '').trim().replace(/\/+$/, '');
-    const handle = (settings.relayHandle || '').trim().toLowerCase().replace(/^~+/, '');
-    if (!base || !handle) {
-      return { success: false, method: 'relay', removedFiles: 0, message: 'No Community Relay configured.' };
-    }
-    const db = this.generator.database;
-    const destinationKey = `relay:${base}|${handle}`;
-    const ledger = db.getPublishLedger(destinationKey);
-    const deletePaths = [...ledger.keys()];
-    if (deletePaths.length === 0) {
-      return { success: true, method: 'relay', removedFiles: 0, message: 'No tracked relay files to remove.' };
-    }
-    const { publicKeyPem, privateKeyPem } = db.getKeys();
-    const payload = buildSignedRelayUpload({
-      handle,
-      files: [],
-      deletePaths,
-      privateKeyPem,
-      publicKeyPem,
-      keyRotations: db.getKeyRotations(),
-    });
-    try {
-      const res = await fetch(`${base}/api/ext/relay/v1/files`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'webring-studio' },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (!res.ok || !data.ok) {
-        return {
-          success: false,
-          method: 'relay',
-          removedFiles: 0,
-          message: String(data.message || `Relay cleanup failed (HTTP ${res.status}).`),
-        };
-      }
-      for (const rel of deletePaths) {
-        db.setPublishLedgerEntry(destinationKey, rel, null);
-      }
-      return {
-        success: true,
-        method: 'relay',
-        removedFiles: Number(data.deleted ?? deletePaths.length),
-        message: `Removed ${Number(data.deleted ?? deletePaths.length)} file(s) from Community Relay (${base}/${handle}).`,
-      };
-    } catch (err: unknown) {
-      return {
-        success: false,
-        method: 'relay',
-        removedFiles: 0,
-        message: `Relay cleanup failed: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }

@@ -14,15 +14,17 @@ A desktop app for running your own corner of the web: a personal profile site th
 Webring Studio is split into two halves:
 
 - **The engine: this desktop app (Electron).** You write posts, manage photo albums, follow friends and run webrings here. It keeps everything in a local SQLite database, signs what you publish, and fetches your friends' sites when you sync.
-- **The artifact: your public site.** Publishing produces a folder of static files (HTML, JSON and media) that you can host anywhere: GitHub Pages, any SFTP/FTP host, or a folder on your own server. Nothing on the public site needs a server-side runtime.
+- **The artifact: your public site.** Publishing produces a folder of static files (HTML, JSON and media) that you can host anywhere: a **Community Relay** (on any `webring-hub-php` server), **GitHub Pages**, any **SFTP/FTP** host, or a local folder on your own server. Nothing on the public site needs a server-side runtime.
 
 Sites talk to each other only through those static files. Each site publishes signed JSON (`/api/manifest.json`, `profile.json`, `items.json`, `albums.json`, `connections.json`), and its identity is a [`did:web`](https://w3c-ccg.github.io/did-method-web/) with an Ed25519 key. When you sync, Studio pulls your friends' JSON, checks the signatures, and builds your feed locally. Likes, replies and comments you make become signed entries on *your* site, which the other person's Studio picks up the next time it syncs.
 
 Highlights:
 
-- Profile, wall posts, threaded replies, likes, shares and photo albums
-- Friends, with a private-by-default social graph and mute/block
-- Curated webrings with Prev / Next / Random navigation
+- Profile, **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, threaded replies, likes, shares and photo albums
+- Friends, with a private-by-default social graph, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders)
+- Curated webrings with Prev / Next / Random navigation, plus optional **Webring Hubs** (with signed webhook pings and zero-trust Community Relay hosting)
+- **Identity resilience:** AES-256-GCM `.webring-vault` portable backups, 12/24-word Ed25519 seed phrases, and **M-of-N Social Recovery** with trusted Guardians
+- **Zero-trust federation:** cross-post and pull replies from **Bluesky (AT Protocol)** and **ActivityPub / Fediverse** (with a passive Hub mailbox and federated post deletion)
 - Multiple **personas**, fully separated from one another
 - Scheduled syncing and publishing, running from the menu bar
 - An MCP server so AI agents can work with Studio for you
@@ -69,17 +71,18 @@ The first launch creates an empty primary persona. Start by setting your site's 
 
 ## Getting started
 
-**The quick way: the setup wizard.** A new persona opens the setup wizard, which gets you from nothing to a live site in about 5 minutes:
+**The quick way: the multi-mode setup wizard.** A new persona opens the setup wizard, which gets you from nothing to a live site in about 5 minutes with your choice of hosting:
 
 1. It explains how Studio works: your computer holds the database and keys, and **Publish** copies signed files to your public site.
-2. You enter your name.
-3. **Sign in with GitHub:** Studio shows a short code and you approve it on github.com. There's no token to create. The sign-in is kept in your system keychain, only for this persona, and is never published.
-4. **Create my site:** Studio creates a public `<username>.github.io` repository and sets your site address (`https://<username>.github.io`) and `did:web` identity. If that name is taken by another project, it suggests a different name instead of overwriting it.
-5. **Publish:** your site is uploaded.
-6. **Going live:** Studio waits for GitHub Pages and checks that your site is reachable and signed with your key.
-7. **What's next:** Publish vs Sync, adding friends, and an optional one-click schedule.
+2. You enter your name and choose how to host your site:
+   - **Community Relay (fastest, no GitHub/FTP needed):** connect to a friend's or community's `webring-hub-php` Relay, claim a clean `/<handle>` address (with an optional invite code), and upload your signed static site directly.
+   - **GitHub Pages:** sign in with GitHub via a short device code (no manual token needed) and Studio creates `<username>.github.io` and sets your `did:web` identity.
+   - **SFTP / FTP or Local Folder:** connect your own web host or export folder.
+3. **Publish:** your site is built, signed with your Ed25519 key, and uploaded.
+4. **Going live:** Studio checks that your site is reachable and signed with your key.
+5. **What's next:** Publish vs Sync, adding friends, and an optional one-click schedule.
 
-You can close the wizard at any point and continue later from **Start setup** in the banner, or from the **Setup & Health** card on the Publish tab. That card stays useful afterwards: it flags a GitHub sign-in that stopped working, a site address that doesn't match the repository, or a site that's down.
+You can close the wizard at any point and continue later from **Start setup** in the banner, or from the **Setup & Health** card on the Publish tab. That card stays useful afterwards: it flags a broken connection, a site address mismatch, or a site that's down.
 
 > Sign in with GitHub needs the project's GitHub OAuth App client ID (built in, or set `WEBRING_GITHUB_CLIENT_ID` for a fork). Without one, the wizard walks you through creating an access token instead.
 
@@ -130,10 +133,13 @@ A persona is a separate online identity: its own SQLite database, Ed25519 key, `
 - **Your page runs only its own scripts.** The published page's Content Security Policy lists a hash of each of its scripts instead of allowing any inline script, and it has no inline event handlers. Add-ons you turn on (analytics, ads, comments) add only their own hosts.
 - **The preview server runs only while needed.** The site preview is served on `127.0.0.1`. It stops when you leave the Preview tab, when Studio quits, and after 10 minutes with no requests (**Preview stopped — click to restart**). Studio's window can only show that one preview address in a frame.
 
-#### Changing your signing key
+#### Changing & recovering your signing key
 
 - **Planned change:** **Rotate Signing Key…** in **Profile & Identity** makes a new key and has the old key sign a *rotation certificate* for it. The certificate is published in `did.json` and `manifest.json`, so after your next publish, friends move to the new key at their next sync with no warning. A certificate the old key didn't sign is ignored, and the friend still sees a key-changed warning.
-- **Lost key:** if the keychain entry is lost, your old key can't be recovered or used to sign a certificate. You'd need a new key, and friends would see a key-changed warning.
+- **Portable Recovery Vault (`.webring-vault`):** In **Identity & Recovery**, export an AES-256-GCM + `scrypt` passphrase-encrypted vault containing your persona's SQLite database, Ed25519 key, and settings to migrate cleanly to a new computer or keep an offline backup.
+- **12 / 24-word Ed25519 Seed Phrase:** Deterministically derive your Ed25519 signing key from a paper-friendly recovery phrase so you can always re-prove control of your `did:web` without relying on a cloud account.
+- **M-of-N Social Recovery (Trusted Guardians):** Designate *N* trusted friends as Guardians with a threshold *M* (e.g. 2-of-3). Your signed `SocialRecoveryPolicy` is published in `did.json`. If you ever lose both your device and seed phrase, collecting *M* signed Guardian co-signatures creates a `SocialRecoveryCertificate` that peers and Webring Hubs accept automatically — preventing both permanent lockout and any single Guardian from taking over your identity.
+- **Lost key without backup or Guardians:** if the keychain entry is lost and you have no vault, seed phrase, or Social Recovery policy, you'd need a new key and friends would see a key-changed warning.
 - **When a friend's key changes without a certificate:** their card shows a 🚨 warning and **Review New Key…**. The review shows the key you pinned and the new one as fingerprints, and when the new one was first seen. Ask your friend to read you the first and last 8 characters of theirs (shown under **Profile & Identity → Your key fingerprint**) by phone or another channel you already use, and trust it only if they match. If their site has shown more than one new key, Studio warns you: that can mean someone is impersonating them. Trust only ever pins the exact key you reviewed.
 
 ### Site Design
@@ -169,9 +175,11 @@ Album descriptions are written in **Markdown** (headings, links, lists, quotes a
 - **Publishing only sends changes:** to a local folder, SFTP/FTP or GitHub Pages, Studio uploads only new or changed files and removes photos you deleted. It only ever removes files it published itself; anything else on your server or in your repo is left alone. If files there were changed by hand, use **Re-upload everything at next publish**.
 - **Friends see changes on their next sync:** replaced photos update, and removed ones disappear from their feed.
 
-### Feed window, saved posts and older posts
+### Feed window, local ranking, saved posts and older posts
 
-History grows forever, so Studio keeps syncing small on both sides:
+History grows forever, so Studio keeps syncing small and puts you in charge of your timeline:
+
+- **Local gravity-decay feed ranking ("Tune My Feed"):** Switch between **Chronological** and **Smart (Gravity Decay)** on the Neighborhood Feed. Open **Tune My Feed** to adjust recency decay, mutual-friend boost, and tag preferences — all computed locally in SQLite with no server-side algorithm or engagement tracking.
 
 - **Your feed keeps a window.** On the Neighborhood Feed, **Keep** sets how long friends' posts stay: 1 week, 1 month, 3 months (the default), 1 year or forever. Older posts aren't synced and are cleared from your feed. Friends' likes and comments on *your* posts are always kept.
 - **Albums are one card.** A friend's album appears as one card, with a **N new** badge when they add photos, never one entry per photo. Click it to open the album view, where you can like, share, comment or save the album or any photo. Albums a friend didn't post to their feed aren't shown; use **Albums ↗** on their card in Friends to open their Photos section.
@@ -241,7 +249,15 @@ A Webring Hub is an optional website that lists Webring sites so people can find
 
 Webring Hub settings are kept per persona, go through that persona's proxy, and are never published.
 
-**Running your own hub.** A hub is a separate project, [`webring-hub-php`](https://github.com/lnsCorey/webring-hub-php): a PHP 8.1+ and MySQL (or SQLite) server for ordinary shared hosting, with an operator page at `/admin` for reviewing, blocking and re-checking listings. Its README covers deployment. The design is in [docs/architecture/webring-hub.md](docs/architecture/webring-hub.md).
+**Running your own hub.** A hub is a separate project, [`webring-hub-php`](https://github.com/lnsCorey/webring-hub-php): a PHP 8.1+ and MySQL (or SQLite) server for ordinary shared hosting, with an operator page at `/admin` for reviewing, blocking and re-checking listings, managing **Community Relay** hosted sites & invite codes, and managing **ActivityPub Passive Mailboxes**. Its README and `docs/` cover deployment and extensions (`social`, `groups`, `webhook-sync`, `relay`, `ap-mailbox`, `news`, `music-lab`, `key-witness`, `arcade`). The design is in [docs/architecture/webring-hub.md](docs/architecture/webring-hub.md).
+
+### Zero-Trust Federation (Bluesky & ActivityPub / Fediverse)
+
+In the **Federation** tab, you can reach wider social networks while keeping your static Webring site as the canonical source of truth:
+
+- **Bluesky (AT Protocol):** Connect using your Bluesky handle and an App Password (sealed in your OS keychain). Cross-post directly from Studio, pull likes/reposts/replies back into Studio, and reply inline.
+- **ActivityPub / Fediverse:** Studio generates and seals an RSA-2048 HTTP-Signature keypair locally, publishes `api/actor.json` and `api/webfinger.json` on your static site, and signs outbound `Create(Note)` and `Accept(Follow)` deliveries directly from your computer. Connect a Hub's passive **`ap-mailbox`** extension to hold inbound follows and replies while your laptop is offline — the Hub never holds your private keys, and disconnecting in Studio automatically releases your mailbox handle (`POST /v1/unregister`).
+- **Federated Post Deletion:** Deleting a cross-posted item in **Posts, Likes & Shares** lets you optionally remove it remotely too (`com.atproto.repo.deleteRecord` on Bluesky and signed `Delete(Tombstone)` activities to ActivityPub followers).
 
 ### Scheduling
 
@@ -335,7 +351,7 @@ Requires Node 24 (see .nvmrc). Run `nvm use` before `npm ci`.
 | `electron/main.ts`, `electron/preload.ts` | App lifecycle, tray, IPC |
 | `electron/editContextMenu.ts` | The right-click menu (Cut/Copy/Paste, spelling, link actions) |
 | `electron/db/database.ts` | SQLite schema and queries, and the signed site bundle |
-| `electron/services/` | Friend crawler, webrings, site generator, publisher, personas, scheduler, guided setup and GitHub sign-in (`setupService.ts`, `githubAuth.ts`) |
+| `electron/services/` | Friend crawler, webrings, site generator, publisher (SFTP/FTP, GitHub Pages, Community Relay), personas, scheduler, guided setup (`setupService.ts`, `githubAuth.ts`), identity recovery (`identityRecovery.ts`), local feed ranking (`feedRanking.ts`), and federation bridges (`atprotoBridge.ts`, `activityPubBridge.ts`) |
 | `electron/mcp/` | MCP server (stdio CLI, and loopback HTTP/SSE) |
 | `electron/security/` | Keychain encryption, private-network guard, SOCKS5/HTTP proxy for syncing and the Studio window |
 | `src/shared/schema.ts` | Data schemas (zod), signing and verification, `did:web` |
@@ -347,6 +363,8 @@ Requires Node 24 (see .nvmrc). Run `nvm use` before `npm ci`.
 | `src/shared/markdown.ts` | Safe Markdown renderer for text blocks (also embedded in published pages) |
 | `electron/services/webringHubService.ts` | Webring Hubs: search, listing, signed unlisting, pings after publish, key check |
 | `src/studio/WebringHubPanels.tsx` | The Webring Hub panels in the Publish and Friends tabs |
+| `src/studio/IdentityRecoveryTab.tsx` | Portable Recovery Vaults, 12/24-word seed phrases, and M-of-N Social Recovery UI |
+| `src/studio/FederationSettingsView.tsx` | Bluesky (AT Protocol) and ActivityPub / Fediverse bridge settings, followers & replies |
 | `docs/architecture/federation.md` | How federation, signing and webrings fit together |
 | `docs/architecture/webring-hub.md` | Webring Hub design, extensions and roadmap |
 

@@ -85,6 +85,12 @@ import {
 import { HubFeedView } from './HubFeedView';
 import { WebringShareBlock } from './QrCodeSvg';
 import { SetupApi, SetupHealthCard, SetupWizard } from './SetupWizard';
+import {
+  DeletePersonaModal,
+  PersonaCleanupOptionsPayload,
+  PersonaCleanupTargetsView,
+  PersonaDeleteResponse,
+} from './DeletePersonaModal';
 import type { SetupStatus } from '../shared/setup';
 import {
   BookOpen,
@@ -579,14 +585,11 @@ declare global {
         activePersonaId: string;
         personas: PersonaSummary[];
       }>;
+      getPersonaDeletePlan?: (personaId: string) => Promise<PersonaCleanupTargetsView>;
       deletePersona: (
         personaId: string,
-        deleteFiles?: boolean
-      ) => Promise<{
-        deletedId: string;
-        activePersonaId: string;
-        personas: PersonaSummary[];
-      }>;
+        options?: PersonaCleanupOptionsPayload | boolean
+      ) => Promise<PersonaDeleteResponse>;
       updateProfile: (updates: unknown, options?: { allowPlaintext?: boolean }) => Promise<unknown>;
       getSecurityStatus?: () => Promise<SecurityStatusView>;
       getAgentChanges?: () => Promise<HeldAgentChangeView[]>;
@@ -863,6 +866,7 @@ declare global {
         message: string;
       }>;
       openPath: (targetPath: string) => Promise<unknown>;
+      copyText?: (text: string) => Promise<{ ok: boolean }>;
       getMcpInfo?: () => Promise<{
         status: {
           running: boolean;
@@ -1040,6 +1044,9 @@ export const App: React.FC = () => {
     | 'hubs'
     | 'security-storage'
     | 'safety-controls'
+    | 'community-relay'
+    | 'identity-recovery'
+    | 'federation'
   >('quickstart');
   const [bundle, setBundle] = useState<CompleteSiteBundle | null>(null);
   const [allFriends, setAllFriends] = useState<FriendConnection[]>([]);
@@ -1419,6 +1426,24 @@ export const App: React.FC = () => {
   // Agent requests waiting for approval: the modal opens when one arrives
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [approvalFocusId, setApprovalFocusId] = useState<string | null>(null);
+  const [showMcpToken, setShowMcpToken] = useState(false);
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    if (!text) return false;
+    try {
+      if (window.studioApi?.copyText) {
+        const res = await window.studioApi.copyText(text);
+        if (res?.ok) return true;
+      }
+    } catch {
+      // Fall through to browser clipboard API
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const reloadMcpInfo = async () => {
     const info = await window.studioApi?.getMcpInfo?.().catch(() => undefined);
     if (info) setMcpInfo(info);
@@ -1781,16 +1806,18 @@ export const App: React.FC = () => {
     notify('Updated persona studio label!');
   };
 
-  const handleDeletePersona = async (personaId: string, label: string) => {
-    if (!window.studioApi || personaId === 'default') return;
-    const confirmed = window.confirm(
-      `Delete persona "${label}" and its local SQLite database? (Exported site folders are not deleted.)`
-    );
-    if (!confirmed) return;
-    await window.studioApi.deletePersona(personaId, true);
-    setSelectedAlbumId('');
-    await refreshStudioData();
-    notify(`Deleted persona "${label}".`);
+  const [deleteModalTarget, setDeleteModalTarget] = useState<{
+    id: string;
+    label: string;
+    isPrimary: boolean;
+  } | null>(null);
+
+  const handleDeletePersona = (personaId: string, label: string) => {
+    setDeleteModalTarget({
+      id: personaId,
+      label,
+      isPrimary: personaId === 'default',
+    });
   };
 
   // The site preview runs sandboxed; its links arrive here instead of navigating the preview
@@ -8148,9 +8175,14 @@ export const App: React.FC = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(mcpLiveConfig(mcpInfo?.status, true));
-                        notify('Copied the MCP configuration (with your access token) to the clipboard.');
+                      onClick={async () => {
+                        const info = mcpInfo?.status?.accessToken ? mcpInfo : await reloadMcpInfo();
+                        const ok = await copyTextToClipboard(mcpLiveConfig(info?.status, true));
+                        notify(
+                          ok
+                            ? 'Copied the MCP configuration (with your access token) to the clipboard.'
+                            : 'Could not copy to clipboard — toggle "Show token" below to copy manually.'
+                        );
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
                     >
@@ -8168,12 +8200,20 @@ export const App: React.FC = () => {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!mcpInfo?.status.endpointUrl || !mcpInfo.status.accessToken) return;
-                        navigator.clipboard.writeText(
-                          `claude mcp add --transport http webring-studio ${mcpInfo.status.endpointUrl} --header "Authorization: Bearer ${mcpInfo.status.accessToken}"`
+                      onClick={async () => {
+                        const info = mcpInfo?.status?.accessToken ? mcpInfo : await reloadMcpInfo();
+                        if (!info?.status?.endpointUrl || !info?.status?.accessToken) {
+                          notify('MCP HTTP server is not running yet — wait a moment and try again.');
+                          return;
+                        }
+                        const ok = await copyTextToClipboard(
+                          `claude mcp add --transport http webring-studio ${info.status.endpointUrl} --header "Authorization: Bearer ${info.status.accessToken}"`
                         );
-                        notify('Copied the Claude Code command (with your access token) to the clipboard.');
+                        notify(
+                          ok
+                            ? 'Copied the Claude Code command (with your access token) to the clipboard.'
+                            : 'Could not copy to clipboard — toggle "Show token" below to copy manually.'
+                        );
                       }}
                       className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium flex items-center gap-1.5"
                     >
@@ -8181,18 +8221,33 @@ export const App: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!mcpInfo?.status.accessToken) return;
-                        navigator.clipboard.writeText(mcpInfo.status.accessToken);
-                        notify('Copied the access token to the clipboard.');
+                      onClick={async () => {
+                        const info = mcpInfo?.status?.accessToken ? mcpInfo : await reloadMcpInfo();
+                        if (!info?.status?.accessToken) {
+                          notify('MCP access token is not available yet — ensure the MCP HTTP server is running.');
+                          return;
+                        }
+                        const ok = await copyTextToClipboard(info.status.accessToken);
+                        notify(
+                          ok
+                            ? 'Copied the access token to the clipboard.'
+                            : 'Could not copy to clipboard — toggle "Show token" below to copy manually.'
+                        );
                       }}
                       className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium flex items-center gap-1.5"
                     >
                       <Copy className="w-3.5 h-3.5" /> Copy access token
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMcpToken((v) => !v)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300"
+                    >
+                      {showMcpToken ? 'Hide token' : 'Show token'}
+                    </button>
                   </div>
-                  <pre className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-indigo-300 overflow-x-auto">
-                    {mcpLiveConfig(mcpInfo?.status, false)}
+                  <pre className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-indigo-300 overflow-x-auto select-all">
+                    {mcpLiveConfig(mcpInfo?.status, showMcpToken)}
                   </pre>
                 </div>
               </div>
@@ -8583,11 +8638,12 @@ export const App: React.FC = () => {
                   </h2>
                   <p className="text-sm text-slate-400 mt-1">
                     Complete documentation for compartmentalized personas, wall posts & threaded
-                    comments, syncing friends with mute &amp; block, local test exports,{' '}
-                    <strong>GitHub Pages</strong> & <strong>SFTP / FTP</strong> deployment and
-                    publish snapshots, <strong>Google Analytics / AdSense</strong> add-ons,{' '}
-                    <strong>Webrings</strong> and optional <strong>Webring Hubs</strong>, and secure
-                    local <strong>AI Agent (MCP)</strong> automation.
+                    comments, local feed ranking, syncing friends with mute &amp; block,{' '}
+                    <strong>Community Relay</strong>, <strong>GitHub Pages</strong> &amp;{' '}
+                    <strong>SFTP / FTP</strong> deployment, <strong>Recovery Vaults &amp; Social Recovery</strong>,{' '}
+                    <strong>Bluesky &amp; ActivityPub / Fediverse</strong> federation,{' '}
+                    <strong>Webrings &amp; Webring Hubs</strong>, and local{' '}
+                    <strong>AI Agent (MCP)</strong> automation.
                   </p>
                 </div>
 
@@ -8605,6 +8661,9 @@ export const App: React.FC = () => {
                       { id: 'hubs', label: '8. Webring Hubs' },
                       { id: 'security-storage', label: '9. Secure Storage & Proxy' },
                       { id: 'safety-controls', label: '10. Safety Notices & Controls' },
+                      { id: 'community-relay', label: '11. Community Relay Hosting' },
+                      { id: 'identity-recovery', label: '12. Vaults & Social Recovery' },
+                      { id: 'federation', label: '13. Bluesky & Fediverse' },
                     ] as const
                   ).map((sec) => (
                     <button
@@ -8781,6 +8840,11 @@ export const App: React.FC = () => {
                             The feed shows <strong>Friends only</strong> by default. Choose{' '}
                             <strong>Everyone</strong> to see your own posts and photos alongside
                             theirs, with replies threaded under each, or <strong>Just me</strong>.
+                            Switch between <strong>Chronological</strong> and{' '}
+                            <strong>Smart (Gravity Decay)</strong> and open{' '}
+                            <strong>Tune My Feed</strong> to adjust recency decay, mutual-friend
+                            boost, and tag weights — all computed locally in SQLite with no server
+                            algorithm.
                           </li>
                         </ul>
                         <div className="flex gap-3 pt-1">
@@ -8870,10 +8934,12 @@ export const App: React.FC = () => {
                         </div>
                         <h4 className="font-bold text-sm">Publish to Host or Connect AI Agent</h4>
                         <p className="text-xs text-slate-400 leading-relaxed">
-                          Deploy your static files to <strong>GitHub Pages</strong> or via{' '}
-                          <strong>SFTP / FTP</strong> (with saved per-persona credentials), or connect
-                          an AI agent via the <strong>AI Agent (MCP)</strong> tab to automate posting,
-                          ring crawling, and publishing via natural language prompts.
+                          Deploy your static files to a <strong>Community Relay</strong> (on any{' '}
+                          <code>webring-hub-php</code> host), <strong>GitHub Pages</strong>, or via{' '}
+                          <strong>SFTP / FTP</strong> (with saved per-persona credentials) — or use
+                          the multi-mode <strong>Setup Wizard</strong> to get online in minutes. You
+                          can also connect an AI agent via the <strong>AI Agent (MCP)</strong> tab
+                          to automate posting, ring crawling, and publishing.
                         </p>
                         <p className="text-xs text-slate-400 leading-relaxed">
                           Your public site is a <strong>snapshot</strong>. The Publish tab shows when
@@ -10001,6 +10067,165 @@ git push -u origin main --force`}
               {/* SECTION 9: SECURE STORAGE & PROXY */}
               {helpSection === 'safety-controls' && <SafetyControlsHelp />}
 
+              {/* SECTION 11: COMMUNITY RELAY HOSTING */}
+              {helpSection === 'community-relay' && (
+                <div className="space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                        Zero-Trust Static Hosting
+                      </span>
+                      <h3 className="text-xl font-bold mt-2">
+                        Community Relay Hosting (No GitHub or SFTP Required)
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Publish your signed static site directly to a friend's or community's{' '}
+                        <code>webring-hub-php</code> server at{' '}
+                        <code>https://hub.example.com/&lt;your-handle&gt;</code>.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-emerald-400">What it allows</h4>
+                        <ul className="text-xs text-slate-300 list-disc list-inside space-y-1">
+                          <li>Go live in minutes from the <strong>Setup Wizard</strong> or <strong>Publish &amp; SFTP → Deploy Site → Community Relay</strong>.</li>
+                          <li>Claim a clean <code>/&lt;handle&gt;</code> address (with an optional Hub invite code) authenticated strictly by your Ed25519 key.</li>
+                          <li>Incremental SHA-256 delta uploads — only changed files are uploaded on subsequent publishes.</li>
+                          <li>Leave anytime: export your site and move to GitHub Pages or SFTP with zero lock-in.</li>
+                        </ul>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-amber-300">What it prevents</h4>
+                        <ul className="text-xs text-slate-300 list-disc list-inside space-y-1">
+                          <li><strong>No server-side forgery:</strong> The Relay never sees your private key; every JSON document and manifest is signed locally before upload.</li>
+                          <li><strong>No dynamic server execution:</strong> Relays refuse PHP, CGI, and hidden dotfiles (except <code>.well-known/did.json</code>).</li>
+                          <li><strong>No silent tampering:</strong> Peers verify your pinned Ed25519 signature on every sync.</li>
+                        </ul>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('publish')}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                    >
+                      Open Publish &amp; SFTP →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SECTION 12: RECOVERY VAULTS, SEED PHRASES & SOCIAL RECOVERY */}
+              {helpSection === 'identity-recovery' && (
+                <div className="space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                        Sovereign Identity Resilience
+                      </span>
+                      <h3 className="text-xl font-bold mt-2">
+                        Portable Vaults, Ed25519 Seed Phrases &amp; M-of-N Social Recovery
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Back up, migrate, and recover your cryptographic identity without ever
+                        relying on an email reset or central cloud account.
+                      </p>
+                    </div>
+                    <div className="space-y-3">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-indigo-400">1. Portable Recovery Vault (.webring-vault)</h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Exports your persona's SQLite database, Ed25519 signing key, and settings
+                          encrypted with <strong>AES-256-GCM</strong> + <strong>scrypt</strong> key
+                          derivation under a passphrase you choose. Import it on a new computer to
+                          restore your entire persona intact.
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-emerald-400">2. 12 / 24-Word Ed25519 Seed Phrase</h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Deterministically derives your Ed25519 signing key from a paper-friendly
+                          BIP-39-style mnemonic. Write it down offline so you can always prove
+                          control of your <code>did:web</code> even if your computer is lost.
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-amber-300">3. M-of-N Social Recovery (Trusted Guardians)</h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Designate <em>N</em> trusted friends as Guardians and choose a threshold{' '}
+                          <em>M</em> (e.g. 2-of-3). Your signed <code>SocialRecoveryPolicy</code> is
+                          published in <code>did.json</code>. If you ever lose both your device and
+                          seed phrase, collecting <em>M</em> signed Guardian co-signatures produces a
+                          verifiable <code>SocialRecoveryCertificate</code> that peers and Webring
+                          Hubs accept automatically — preventing both permanent lockout and any
+                          single Guardian from hijacking your identity.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('recovery')}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                    >
+                      Open Identity &amp; Recovery →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SECTION 13: BLUESKY & ACTIVITYPUB / FEDIVERSE FEDERATION */}
+              {helpSection === 'federation' && (
+                <div className="space-y-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">
+                        Zero-Trust Outbound Bridges
+                      </span>
+                      <h3 className="text-xl font-bold mt-2">
+                        Bluesky (AT Protocol) &amp; ActivityPub / Fediverse Federation
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Keep your static Webring site as the canonical source of truth while
+                        cross-posting to Bluesky and Mastodon / Fediverse followers and pulling
+                        replies back into Studio.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-sky-400">Bluesky (AT Protocol)</h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Connect with your Bluesky handle and an App Password (stored in your OS
+                          keychain). Cross-post directly from Studio, pull likes/reposts/replies into
+                          the Federation tab, and reply back without leaving Studio.
+                        </p>
+                      </div>
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-purple-400">ActivityPub / Fediverse + Passive Mailbox</h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Studio generates an RSA-2048 HTTP-Signature keypair locally and publishes{' '}
+                          <code>api/actor.json</code> and <code>api/webfinger.json</code>. Connect a
+                          Hub's passive <code>ap-mailbox</code> extension to queue inbound follows
+                          and replies while your computer is offline — the Hub never holds your
+                          private keys. Disconnecting automatically releases your mailbox handle.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                      <h4 className="font-bold text-sm text-rose-300">Federated Post Deletion</h4>
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        When you delete a cross-posted item in <strong>Posts, Likes &amp; Shares</strong>,
+                        Studio asks whether to also remove it remotely — sending{' '}
+                        <code>com.atproto.repo.deleteRecord</code> to Bluesky and a signed{' '}
+                        <code>Delete(Tombstone)</code> activity to your ActivityPub followers.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('federation')}
+                      className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                    >
+                      Open Federation Settings →
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {helpSection === 'security-storage' && (
                 <div className="space-y-6">
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
@@ -10683,12 +10908,22 @@ git push -u origin main --force`}
                                 Switch
                               </button>
                             )}
-                            {p.id !== 'default' && (
+                            {p.id === 'default' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePersona(p.id, p.label)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-950/60 text-slate-300 hover:text-amber-300 text-xs font-medium transition flex items-center gap-1"
+                                title="Take this persona's hosted site offline or wipe remote files"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Take Offline…
+                              </button>
+                            ) : (
                               <button
                                 type="button"
                                 onClick={() => handleDeletePersona(p.id, p.label)}
                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 transition"
-                                title="Delete this persona"
+                                title="Delete this persona and optionally wipe its hosted content"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -10814,6 +11049,28 @@ git push -u origin main --force`}
             </div>
           </div>
         </div>
+      )}
+      {/* Delete Persona / Take Hosted Site Offline Modal */}
+      {deleteModalTarget && window.studioApi?.getPersonaDeletePlan && (
+        <DeletePersonaModal
+          personaId={deleteModalTarget.id}
+          label={deleteModalTarget.label}
+          isPrimary={deleteModalTarget.isPrimary}
+          onLoadPlan={(id) => window.studioApi!.getPersonaDeletePlan!(id)}
+          onExecute={(id, opts) => window.studioApi!.deletePersona(id, opts)}
+          onClose={() => setDeleteModalTarget(null)}
+          onFinished={async (res) => {
+            if (res.localDeleted) {
+              setSelectedAlbumId('');
+              await refreshStudioData();
+              notify(`Deleted persona "${deleteModalTarget.label}" and cleaned up selected hosts.`);
+              setDeleteModalTarget(null);
+            } else {
+              await refreshStudioData();
+              notify(`Cleaned up hosted content for "${deleteModalTarget.label}".`);
+            }
+          }}
+        />
       )}
     </div>
   );
