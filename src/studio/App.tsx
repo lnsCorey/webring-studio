@@ -5769,9 +5769,9 @@ export const App: React.FC = () => {
                 await reloadWebringHubs();
                 return res;
               }}
-              onRemove={async (url) => {
+              onRemove={async (url, options) => {
                 if (!window.studioApi?.removeWebringHub) throw new Error('Remove hub unavailable.');
-                await window.studioApi.removeWebringHub(url);
+                await window.studioApi.removeWebringHub(url, options);
                 await reloadWebringHubs();
               }}
               onRefreshStatus={async (url) => {
