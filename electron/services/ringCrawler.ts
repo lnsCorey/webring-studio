@@ -133,7 +133,7 @@ export interface PublicJsonResponse {
  */
 export async function requestPublicJson(
   url: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; proxyUrl?: string; timeoutMs?: number } = {}
+  init: { method?: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string>; proxyUrl?: string; timeoutMs?: number } = {}
 ): Promise<PublicJsonResponse> {
   if (!/^https?:\/\//i.test(url)) throw new Error(`Not a web address: ${url}`);
   const res = await fetchPublic(url, {
@@ -144,6 +144,7 @@ export async function requestPublicJson(
     proxyUrl: init.proxyUrl,
     method: init.method || 'GET',
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    headers: init.headers,
     anyStatus: true,
     timeoutMs: init.timeoutMs,
   });
@@ -218,6 +219,8 @@ interface PublicFetchOptions {
   method?: 'GET' | 'POST';
   /** JSON request body (POST only). */
   body?: string;
+  /** Extra request headers (e.g. Authorization Bearer for Hub member sessions). */
+  headers?: Record<string, string>;
   /** Resolve with any HTTP status (and its body) instead of rejecting non-2xx answers. */
   anyStatus?: boolean;
   /** Optional request timeout override in milliseconds (defaults to 10000ms). */
@@ -306,6 +309,7 @@ function fetchPublicOnce(
           ...(options.compressed ? { 'Accept-Encoding': 'gzip, br' } : {}),
           ...(options.validators?.etag ? { 'If-None-Match': options.validators.etag } : {}),
           ...(options.validators?.lastModified ? { 'If-Modified-Since': options.validators.lastModified } : {}),
+          ...(options.headers || {}),
         },
         ...(proxyAgent ? { agent: proxyAgent } : { lookup: guardedLookup }),
         timeout: effectiveTimeoutMs,

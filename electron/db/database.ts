@@ -248,6 +248,19 @@ export interface WebringHubRecord {
   /** Extensions the hub advertised in `/api/info` when last checked. Metadata only. */
   extensions?: WebringHubExtensionInfo[];
   infoCheckedAt?: string;
+  /** Phase C4 Community membership state & cached metadata. */
+  membership?: 'none' | 'pending' | 'member' | 'rejected' | 'removed';
+  visibility?: 'private' | 'members' | 'public';
+  webringOptIn?: boolean;
+  joinedAt?: string;
+  requestedAt?: string;
+  memberCount?: number;
+  hubCount?: number;
+  joinPolicy?: 'approval' | 'open';
+  publicDirectory?: boolean;
+  publicSearch?: boolean;
+  bannerUrl?: string;
+  description?: string;
 }
 
 export const HUB_FEED_CACHE_LIMIT = 500;
@@ -1170,6 +1183,7 @@ export class StudioDatabase {
         bio TEXT NOT NULL DEFAULT '',
         relationship_json TEXT NOT NULL DEFAULT '["friend"]',
         visibility TEXT NOT NULL DEFAULT 'private',
+        in_circle INTEGER NOT NULL DEFAULT 0,
         pinned_public_key_pem TEXT NOT NULL DEFAULT '',
         key_status TEXT NOT NULL DEFAULT 'unverified',
         last_crawled_at TEXT,
@@ -1669,6 +1683,28 @@ export class StudioDatabase {
         up: () => {
           const cols = this.db.prepare('PRAGMA table_info(profile)').all() as Array<{ name: string }>;
           if (!cols.some((c) => c.name === 'now_json')) this.db.exec('ALTER TABLE profile ADD COLUMN now_json TEXT;');
+        },
+      },
+      {
+        // "Your Circle" inner-circle membership flag on friends (Phase C3).
+        version: 10,
+        name: 'friends_circle',
+        up: () => {
+          const cols = this.db.prepare('PRAGMA table_info(friends)').all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'in_circle')) {
+            this.db.exec('ALTER TABLE friends ADD COLUMN in_circle INTEGER NOT NULL DEFAULT 0;');
+          }
+        },
+      },
+      {
+        // Phase C4 Community membership metadata JSON on webring_hubs.
+        version: 11,
+        name: 'community_membership',
+        up: () => {
+          const cols = this.db.prepare('PRAGMA table_info(webring_hubs)').all() as Array<{ name: string }>;
+          if (!cols.some((c) => c.name === 'community_meta_json')) {
+            this.db.exec("ALTER TABLE webring_hubs ADD COLUMN community_meta_json TEXT NOT NULL DEFAULT '{}';");
+          }
         },
       },
     ];
@@ -3304,6 +3340,7 @@ export class StudioDatabase {
       bio: String(r.bio || ''),
       relationship: JSON.parse(String(r.relationship_json || '["friend"]')),
       visibility: (r.visibility === 'public' ? 'public' : 'private') as FriendVisibility,
+      inCircle: Number(r.in_circle || 0) === 1,
       pinnedPublicKeyPem: r.pinned_public_key_pem ? String(r.pinned_public_key_pem) : undefined,
       keyStatus: (r.key_status === 'pinned' || r.key_status === 'changed'
         ? r.key_status
@@ -3443,6 +3480,13 @@ export class StudioDatabase {
     this.db
       .prepare('UPDATE friends SET visibility = ? WHERE id = ?')
       .run(visibility, friendId);
+    return this.getFriends().find((f) => f.id === friendId);
+  }
+
+  public setFriendInCircle(friendId: string, inCircle: boolean): FriendConnection | undefined {
+    this.db
+      .prepare('UPDATE friends SET in_circle = ? WHERE id = ?')
+      .run(inCircle ? 1 : 0, friendId);
     return this.getFriends().find((f) => f.id === friendId);
   }
 
@@ -4604,13 +4648,49 @@ export class StudioDatabase {
       rawStatus !== null && rawStatus !== undefined && Number.isFinite(Number(rawStatus))
         ? Number(rawStatus)
         : undefined;
+    let cMeta: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(String(row.community_meta_json || '{}')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        cMeta = parsed as Record<string, unknown>;
+      }
+    } catch {
+      cMeta = {};
+    }
+    const listMe = Boolean(row.list_me);
+    const derivedMembership: WebringHubRecord['membership'] =
+      typeof cMeta.membership === 'string' &&
+      ['none', 'pending', 'member', 'rejected', 'removed'].includes(cMeta.membership)
+        ? (cMeta.membership as WebringHubRecord['membership'])
+        : listMe || String(row.state) === 'listed'
+          ? 'member'
+          : 'none';
+    const derivedVisibility: WebringHubRecord['visibility'] =
+      typeof cMeta.visibility === 'string' && ['private', 'members', 'public'].includes(cMeta.visibility)
+        ? (cMeta.visibility as WebringHubRecord['visibility'])
+        : derivedMembership === 'member'
+          ? 'public'
+          : 'members';
+
     return {
       url: String(row.url),
       title: String(row.title || row.url),
       addedAt: String(row.added_at),
-      listMe: Boolean(row.list_me),
+      listMe,
       state: (String(row.state || 'not-listed') as WebringHubRecord['state']),
       pingEnabled: row.ping_enabled === undefined || row.ping_enabled === null ? true : Boolean(row.ping_enabled),
+      membership: derivedMembership,
+      visibility: derivedVisibility,
+      webringOptIn: Boolean(cMeta.webringOptIn),
+      ...(typeof cMeta.joinedAt === 'string' && cMeta.joinedAt ? { joinedAt: cMeta.joinedAt } : {}),
+      ...(typeof cMeta.requestedAt === 'string' && cMeta.requestedAt ? { requestedAt: cMeta.requestedAt } : {}),
+      ...(typeof cMeta.memberCount === 'number' ? { memberCount: cMeta.memberCount } : {}),
+      ...(typeof cMeta.hubCount === 'number' ? { hubCount: cMeta.hubCount } : {}),
+      ...(cMeta.joinPolicy === 'approval' || cMeta.joinPolicy === 'open' ? { joinPolicy: cMeta.joinPolicy } : {}),
+      ...(typeof cMeta.publicDirectory === 'boolean' ? { publicDirectory: cMeta.publicDirectory } : {}),
+      ...(typeof cMeta.publicSearch === 'boolean' ? { publicSearch: cMeta.publicSearch } : {}),
+      ...(typeof cMeta.bannerUrl === 'string' && cMeta.bannerUrl ? { bannerUrl: cMeta.bannerUrl } : {}),
+      ...(typeof cMeta.description === 'string' && cMeta.description ? { description: cMeta.description } : {}),
       ...(row.last_listed_at ? { lastListedAt: String(row.last_listed_at) } : {}),
       ...(row.last_ping_at ? { lastPingAt: String(row.last_ping_at) } : {}),
       ...(lastPingStatus !== undefined ? { lastPingStatus } : {}),
@@ -4695,8 +4775,8 @@ export class StudioDatabase {
           url, title, added_at, list_me, state, ping_enabled,
           last_listed_at, last_ping_at, last_ping_status,
           pending_ping_for, pending_since, last_error,
-          extensions_json, info_checked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          extensions_json, info_checked_at, community_meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(url) DO UPDATE SET
           title = excluded.title,
           added_at = excluded.added_at,
@@ -4710,9 +4790,24 @@ export class StudioDatabase {
           pending_since = excluded.pending_since,
           last_error = excluded.last_error,
           extensions_json = excluded.extensions_json,
-          info_checked_at = excluded.info_checked_at
+          info_checked_at = excluded.info_checked_at,
+          community_meta_json = excluded.community_meta_json
       `);
       for (const h of hubs) {
+        const cMeta = {
+          ...(h.membership ? { membership: h.membership } : {}),
+          ...(h.visibility ? { visibility: h.visibility } : {}),
+          ...(h.webringOptIn !== undefined ? { webringOptIn: Boolean(h.webringOptIn) } : {}),
+          ...(h.joinedAt ? { joinedAt: h.joinedAt } : {}),
+          ...(h.requestedAt ? { requestedAt: h.requestedAt } : {}),
+          ...(typeof h.memberCount === 'number' ? { memberCount: h.memberCount } : {}),
+          ...(typeof h.hubCount === 'number' ? { hubCount: h.hubCount } : {}),
+          ...(h.joinPolicy ? { joinPolicy: h.joinPolicy } : {}),
+          ...(typeof h.publicDirectory === 'boolean' ? { publicDirectory: h.publicDirectory } : {}),
+          ...(typeof h.publicSearch === 'boolean' ? { publicSearch: h.publicSearch } : {}),
+          ...(h.bannerUrl ? { bannerUrl: h.bannerUrl } : {}),
+          ...(h.description ? { description: h.description } : {}),
+        };
         upsert.run(
           h.url,
           h.title || h.url,
@@ -4727,7 +4822,8 @@ export class StudioDatabase {
           h.pendingSince ?? null,
           h.lastError ?? null,
           JSON.stringify(h.extensions || []),
-          h.infoCheckedAt ?? null
+          h.infoCheckedAt ?? null,
+          JSON.stringify(cMeta)
         );
       }
     });

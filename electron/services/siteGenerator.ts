@@ -90,11 +90,12 @@ export class StaticSiteGenerator {
       return stat ? `${url}:${stat.size}:${Math.floor(stat.mtimeMs)}` : `${url}:missing`;
     });
     const hubs = this.db.buildSignedHubDocuments().map(({ ring, doc }) => ({ path: ring.hubPath, doc }));
+    const communityBars = this.getPublicWebringCommunities().map((h) => ({ url: h.url, title: h.title }));
     // The manifest's document fingerprints cover timestamps too; the documents themselves are hashed here
     const { documents: _documents, ...manifest } = bundle.manifest;
     return crypto
       .createHash('sha256')
-      .update(JSON.stringify(stripVolatile({ bundle: { ...bundle, manifest }, hubs, media })))
+      .update(JSON.stringify(stripVolatile({ bundle: { ...bundle, manifest }, hubs, communityBars, media })))
       .digest('hex');
   }
 
@@ -331,6 +332,51 @@ export class StaticSiteGenerator {
    * same page plus a base URL for local Media Library images and a bridge that sends link clicks
    * to Studio. Preview extras are never part of a published file.
    */
+  private getPublicWebringCommunities() {
+    return this.db.getWebringHubs().filter((h) => {
+      if (h.membership !== 'member' || h.visibility !== 'public' || !h.webringOptIn) return false;
+      try {
+        const parsed = new URL(h.url);
+        if (parsed.protocol === 'https:') return true;
+        if (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  /**
+   * Script-free HTML navigation bars for communities where the user is a public member
+   * and explicitly opted into the community webring. Zero <script>, plain <a> redirects.
+   */
+  private renderCommunityBarsHtml(did: string): string {
+    const communities = this.getPublicWebringCommunities();
+    if (!communities.length) return '';
+    const fromParam = encodeURIComponent(did);
+    const bars = communities.map((hub) => {
+      const base = hub.url.replace(/\/+$/, '');
+      const title = this.escapeHtml(hub.title || base);
+      const hubHref = this.escapeHtml(`${base}/`);
+      const prevHref = this.escapeHtml(`${base}/ring/prev?from=${fromParam}`);
+      const randomHref = this.escapeHtml(`${base}/ring/random?from=${fromParam}`);
+      const nextHref = this.escapeHtml(`${base}/ring/next?from=${fromParam}`);
+      return (
+        `<nav class="community-bar card-surface rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs" aria-label="${title} webring">` +
+        `<a href="${hubHref}" rel="noopener noreferrer" class="font-semibold hover:underline">${title}</a>` +
+        `<div class="flex items-center gap-3">` +
+        `<a href="${prevHref}" rel="noopener noreferrer" class="hover:underline">&larr; Prev</a>` +
+        `<a href="${randomHref}" rel="noopener noreferrer" class="hover:underline">Random</a>` +
+        `<a href="${nextHref}" rel="noopener noreferrer" class="hover:underline">Next &rarr;</a>` +
+        `</div>` +
+        `</nav>`
+      );
+    });
+    return `\n  <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 mt-4 space-y-2">${bars.join('')}</div>`;
+  }
+
   public buildStandaloneProfileHtml(
     bundle: CompleteSiteBundle,
     options: { preview?: boolean; albumId?: string; faviconHash?: string } = {}
@@ -522,7 +568,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
   </style>
 </head>
 <body class="${templateBodyClasses(bundle.profile.theme)} min-h-screen antialiased pb-20"${this.appearanceAttributes(appearance)}>
-  <div id="profile-root" class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6"></div>
+  <div id="profile-root" class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6"></div>${albumId ? '' : this.renderCommunityBarsHtml(bundle.profile.did)}
 
   <script>
     (async function() {

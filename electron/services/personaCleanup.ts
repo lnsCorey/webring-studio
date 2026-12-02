@@ -142,11 +142,11 @@ export function inspectPersonaCleanupTargets(ctx: PersonaCleanupContextLike): Pe
     };
   }
 
-  // Webring Hub Listings
+  // Webring Hub / Community Listings
   try {
     const hubs = ctx.db.getWebringHubs();
     targets.hubListings = hubs
-      .filter((h) => h.listMe)
+      .filter((h) => h.listMe || h.membership === 'member' || h.membership === 'pending')
       .map((h) => ({ url: h.url, title: h.title || h.url }));
   } catch {
     // Ignore if hub table not populated
@@ -181,9 +181,11 @@ export async function executePersonaCleanup(
   const results: PersonaCleanupStepResult[] = [];
   const ps = ctx.db.withStoredCredentials(ctx.db.getProfile().publishSettings);
 
-  // 1. Unlist from Webring Hubs first (while the site & key are still verifiable)
+  // 1. Unlist / leave Webring Hubs & Communities first (while the site & key are still verifiable)
   if (options.unlistHubs) {
-    const hubs = ctx.db.getWebringHubs().filter((h) => h.listMe);
+    const hubs = ctx.db
+      .getWebringHubs()
+      .filter((h) => h.listMe || h.membership === 'member' || h.membership === 'pending');
     for (const hub of hubs) {
       try {
         await ctx.webringHubService.unlistSite(hub.url);

@@ -1247,6 +1247,12 @@ function registerIpcHandlers() {
     return friend;
   });
 
+  ipcMain.handle('studio:set-friend-circle', (_e, friendId: string, inCircle: boolean) => {
+    const friend = personaManager.getActiveContext().db.setFriendInCircle(friendId, Boolean(inCircle));
+    noteActiveChange('friend');
+    return friend;
+  });
+
   ipcMain.handle('studio:delete-friend', (_e, friendId: string) => {
     personaManager.getActiveContext().db.deleteFriend(friendId);
     noteActiveChange('friend');
@@ -1357,6 +1363,39 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('studio:webring-hub-ping-now', () =>
     withActiveLock((_personaId, ctx) => ctx.webringHubService.emitPublishPings())
+  );
+
+  // Phase C4: Community membership, visibility, sessions & member ring navigation
+  ipcMain.handle('studio:community-lookup', (_e, url: string) =>
+    personaManager.getActiveContext().webringHubService.lookupCommunity(String(url || ''))
+  );
+  ipcMain.handle(
+    'studio:community-join',
+    (_e, url: string, opts?: { visibility?: 'private' | 'members' | 'public'; webringOptIn?: boolean; message?: string }) =>
+      withActiveLock((_personaId, ctx) =>
+        ctx.webringHubService.joinCommunity(String(url || ''), opts || {})
+      )
+  );
+  ipcMain.handle(
+    'studio:community-set-visibility',
+    (_e, url: string, visibility: 'private' | 'members' | 'public', webringOptIn: boolean) =>
+      withActiveLock((_personaId, ctx) =>
+        ctx.webringHubService.setCommunityVisibility(String(url || ''), visibility, Boolean(webringOptIn))
+      )
+  );
+  ipcMain.handle('studio:community-leave', (_e, url: string) =>
+    withActiveLock((_personaId, ctx) => ctx.webringHubService.leaveCommunity(String(url || '')))
+  );
+  ipcMain.handle('studio:community-refresh-status', (_e, url: string) =>
+    withActiveLock((_personaId, ctx) => ctx.webringHubService.refreshCommunityStatus(String(url || '')))
+  );
+  ipcMain.handle('studio:community-navigate', (_e, url: string, dir: 'next' | 'prev' | 'random', fromDid?: string) =>
+    personaManager.getActiveContext().webringHubService.navigateCommunity(String(url || ''), dir, fromDid)
+  );
+  ipcMain.handle(
+    'studio:community-members',
+    (_e, url: string, opts?: { q?: string; type?: 'member' | 'hub' | 'all'; limit?: number; offset?: number }) =>
+      personaManager.getActiveContext().webringHubService.listCommunityMembers(String(url || ''), opts || {})
   );
   ipcMain.handle(
     'studio:hub-feed-get-cached',

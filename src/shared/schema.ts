@@ -676,6 +676,8 @@ export const FriendConnectionSchema = z.object({
   bio: z.string().default(''),
   relationship: z.array(z.string()).default(['friend']), // XFN-inspired: 'friend', 'met', 'kin', 'muse', 'colleague'
   visibility: FriendVisibilitySchema.default('private').optional(),
+  /** True when this friend is part of "Your Circle" (inner circle directory & Neighborhood Feed filter). */
+  inCircle: z.boolean().default(false).optional(),
   pinnedPublicKeyPem: z.string().optional(),
   keyStatus: FriendKeyStatusSchema.default('unverified').optional(),
   lastCrawledAt: z.string().optional(),
