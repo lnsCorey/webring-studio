@@ -267,6 +267,11 @@ contextBridge.exposeInMainWorld('studioApi', {
   rotateKeyToSeedPhrase: (wordCount?: 12 | 24) => ipcRenderer.invoke('studio:data-seed-rotate', wordCount),
   previewSeedPhraseKey: (phrase: string) => ipcRenderer.invoke('studio:data-seed-preview', phrase),
   restoreKeyFromSeedPhrase: (phrase: string) => ipcRenderer.invoke('studio:data-seed-restore', phrase),
+  getKeyBackupStatus: () => ipcRenderer.invoke('studio:get-key-backup-status'),
+  recordKeyBackup: (patch: { seedPhraseBackedUpAt?: string; lastVaultExportAt?: string; dismissedReminder?: boolean }) =>
+    ipcRenderer.invoke('studio:record-key-backup', patch),
+  getFeedRanking: () => ipcRenderer.invoke('studio:get-feed-ranking'),
+  setFeedRanking: (config: Record<string, unknown>) => ipcRenderer.invoke('studio:set-feed-ranking', config),
   getSocialRecoveryState: () => ipcRenderer.invoke('studio:recovery-get-state'),
   setSocialRecoveryPolicy: (threshold: number, guardianSiteUrls: string[]) =>
     ipcRenderer.invoke('studio:recovery-set-policy', threshold, guardianSiteUrls),

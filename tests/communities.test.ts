@@ -340,4 +340,35 @@ describe('Phase C4: Communities, Member Sessions & Script-Free Community Bar', (
 
     db.close();
   });
+
+  it('handles unreachable/dead hubs cleanly on refreshCommunityStatus and allows forced local removal', async () => {
+    const { db } = createPublishedPersona();
+    db.saveWebringHubs([
+      {
+        url: 'https://dead-hub.example.org',
+        title: 'Dead Hub',
+        addedAt: '2026-12-01T00:00:00Z',
+        listMe: true,
+        state: 'listed',
+        membership: 'member',
+        visibility: 'public',
+      },
+    ]);
+
+    const failingRequester: WebringHubRequester = async () => {
+      throw new Error('write EPROTO SSL alert number 80');
+    };
+    const service = new WebringHubService(db, { request: failingRequester });
+
+    const refreshed = await service.refreshCommunityStatus('https://dead-hub.example.org');
+    expect(refreshed.state).toBe('error');
+    expect(refreshed.lastError).toContain('Could not reach Dead Hub');
+    expect(refreshed.lastError).toContain('EPROTO');
+
+    // Force-removing deletes the unreachable hub locally without contacting the server
+    const remaining = service.remove('https://dead-hub.example.org', { force: true });
+    expect(remaining).toHaveLength(0);
+
+    db.close();
+  });
 });

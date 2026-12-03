@@ -439,6 +439,7 @@ export class WebringHubService {
     if (!options.force && (record.listMe || record.state === 'listed')) {
       throw new Error(`Your site is listed in ${record.title}. Unlist it before removing the Webring Hub.`);
     }
+    this.memberSessions.delete(record.url);
     const next = this.db.getWebringHubs().filter((d) => d.url !== record.url);
     this.db.saveWebringHubs(next);
     return next;
@@ -951,16 +952,8 @@ export class WebringHubService {
 
   public async refreshCommunityStatus(rawUrl: string): Promise<WebringHubRecord> {
     const record = this.find(rawUrl);
-    const info = await this.lookupCommunity(record.url).catch(() => null);
-    const profile = this.db.getProfile();
-    const did = siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl));
-    const signedBody = await this.signCommunityAction(record.url, 'status');
-    const res = await this.request(`${record.url}/api/members/${encodeURIComponent(did)}/status`, {
-      method: 'POST',
-      body: signedBody,
-    });
-    const data = res.json as { status?: string; visibility?: string; webringOptIn?: boolean; joinedAt?: string } | undefined;
     const at = this.now().toISOString();
+    const info = await this.lookupCommunity(record.url).catch(() => null);
     const patch: Partial<WebringHubRecord> = {
       ...(info
         ? {
@@ -977,25 +970,45 @@ export class WebringHubService {
           }
         : {}),
     };
-    if (res.status === 200 && data) {
-      if (data.status === 'active') {
-        patch.membership = 'member';
-        patch.listMe = true;
-        patch.state = 'listed';
-        if (data.visibility === 'private' || data.visibility === 'members' || data.visibility === 'public') {
-          patch.visibility = data.visibility;
+
+    try {
+      const profile = this.db.getProfile();
+      const did = siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl));
+      const signedBody = await this.signCommunityAction(record.url, 'status');
+      const res = await this.request(`${record.url}/api/members/${encodeURIComponent(did)}/status`, {
+        method: 'POST',
+        body: signedBody,
+      });
+      const data = res.json as { status?: string; visibility?: string; webringOptIn?: boolean; joinedAt?: string } | undefined;
+      if (res.status === 200 && data) {
+        patch.lastError = undefined;
+        if (data.status === 'active') {
+          patch.membership = 'member';
+          patch.listMe = true;
+          patch.state = 'listed';
+          if (data.visibility === 'private' || data.visibility === 'members' || data.visibility === 'public') {
+            patch.visibility = data.visibility;
+          }
+          patch.webringOptIn = Boolean(data.webringOptIn);
+          if (data.joinedAt) patch.joinedAt = data.joinedAt;
+        } else if (data.status === 'pending') {
+          patch.membership = 'pending';
+          patch.listMe = false;
+        } else {
+          patch.membership = record.membership === 'pending' ? 'rejected' : 'none';
+          patch.listMe = false;
+          patch.state = 'not-listed';
         }
-        patch.webringOptIn = Boolean(data.webringOptIn);
-        if (data.joinedAt) patch.joinedAt = data.joinedAt;
-      } else if (data.status === 'pending') {
-        patch.membership = 'pending';
-        patch.listMe = false;
       } else {
-        patch.membership = record.membership === 'pending' ? 'rejected' : 'none';
-        patch.listMe = false;
-        patch.state = 'not-listed';
+        patch.state = 'error';
+        patch.lastError = errorMessage(res, `Could not check status on ${record.title}`);
       }
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      patch.state = 'error';
+      patch.lastError = `Could not reach ${record.title}: ${rawMsg}`;
     }
+
     return this.update(record.url, patch);
   }
 

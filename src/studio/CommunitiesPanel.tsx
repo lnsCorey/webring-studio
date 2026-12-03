@@ -77,8 +77,8 @@ interface CommunitiesPanelProps {
   ) => Promise<unknown>;
   onSetVisibility: (url: string, visibility: 'private' | 'members' | 'public', webringOptIn: boolean) => Promise<unknown>;
   onLeave: (url: string) => Promise<unknown>;
-  onRemove: (url: string) => Promise<unknown>;
-  onRefreshStatus: (url: string) => Promise<unknown>;
+  onRemove: (url: string, options?: { force?: boolean }) => Promise<unknown>;
+  onRefreshStatus: (url: string) => Promise<CommunityHubView | unknown>;
   onNavigate: (url: string, dir: 'next' | 'prev' | 'random', fromDid?: string) => Promise<{
     member: CommunityMemberViewItem;
     position: number;
@@ -504,6 +504,11 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                         )}
                       </div>
                       <p className="text-xs font-mono text-slate-400 mt-0.5">{c.url}</p>
+                      {c.lastError && (
+                        <p className="text-xs text-amber-300 mt-1 break-words">
+                          {c.lastError}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -513,8 +518,12 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                         onClick={async () => {
                           setBusyUrl(c.url);
                           try {
-                            await onRefreshStatus(c.url);
-                            onNotify(`Refreshed ${c.title}.`);
+                            const updated = (await onRefreshStatus(c.url)) as CommunityHubView | undefined;
+                            if (updated?.lastError) {
+                              onNotify(updated.lastError);
+                            } else {
+                              onNotify(`Refreshed ${c.title}.`);
+                            }
                           } catch (err) {
                             onNotify(err instanceof Error ? err.message : String(err));
                           } finally {
@@ -526,7 +535,7 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} /> Refresh
                       </button>
-                      {status === 'member' || status === 'pending' ? (
+                      {(status === 'member' || status === 'pending') && (
                         <button
                           type="button"
                           disabled={isBusy}
@@ -537,7 +546,17 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                               await onLeave(c.url);
                               onNotify(`Left ${c.title}.`);
                             } catch (err) {
-                              onNotify(err instanceof Error ? err.message : String(err));
+                              const msg = err instanceof Error ? err.message : String(err);
+                              if (
+                                window.confirm(
+                                  `Could not reach ${c.title} (${msg}).\n\nRemove this community from Studio locally anyway?`
+                                )
+                              ) {
+                                await onRemove(c.url, { force: true });
+                                onNotify(`Removed ${c.title} from Studio.`);
+                              } else {
+                                onNotify(msg);
+                              }
                             } finally {
                               setBusyUrl(null);
                             }
@@ -546,24 +565,39 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                         >
                           Leave
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={async () => {
-                            setBusyUrl(c.url);
-                            try {
-                              await onRemove(c.url);
-                            } finally {
-                              setBusyUrl(null);
-                            }
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300"
-                          title="Remove from list"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          const needsForce = status === 'member' || status === 'pending' || c.listMe;
+                          if (
+                            needsForce &&
+                            !window.confirm(
+                              `Remove ${c.title} from Studio without contacting the server?\n\nUse this if the community is offline or no longer exists.`
+                            )
+                          ) {
+                            return;
+                          }
+                          setBusyUrl(c.url);
+                          try {
+                            await onRemove(c.url, { force: needsForce });
+                            onNotify(`Removed ${c.title} from Studio.`);
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setBusyUrl(null);
+                          }
+                        }}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300"
+                        title={
+                          status === 'member' || status === 'pending'
+                            ? 'Remove from Studio locally (use if server is offline)'
+                            : 'Remove from list'
+                        }
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 

@@ -1948,6 +1948,20 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:data-seed-restore', (_e, phrase: string) =>
     dataManagement.restoreKeyFromSeedPhrase(String(phrase || ''))
   );
+  ipcMain.handle('studio:get-key-backup-status', () =>
+    personaManager.getActiveContext().db.getKeyBackupStatus()
+  );
+  ipcMain.handle(
+    'studio:record-key-backup',
+    (_e, patch: { seedPhraseBackedUpAt?: string; lastVaultExportAt?: string; dismissedReminder?: boolean }) =>
+      personaManager.getActiveContext().db.recordKeyBackup(patch || {})
+  );
+  ipcMain.handle('studio:get-feed-ranking', () =>
+    personaManager.getActiveContext().db.getFeedRankingConfig()
+  );
+  ipcMain.handle('studio:set-feed-ranking', (_e, config: Record<string, unknown>) =>
+    personaManager.getActiveContext().db.setFeedRankingConfig(config || {})
+  );
   // Phase C: M-of-N Social Recovery
   ipcMain.handle('studio:recovery-get-state', () => {
     const ctx = personaManager.getActiveContext();

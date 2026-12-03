@@ -453,6 +453,13 @@ export interface BlueskyFederationSettings {
   appPassword?: string;
 }
 
+export interface KeyBackupStatus {
+  seedPhraseBackedUpAt?: string;
+  lastVaultExportAt?: string;
+  hasSocialGuardians: boolean;
+  dismissedReminder?: boolean;
+}
+
 export interface ActivityPubFederationSettings {
   enabled: boolean;
   handle: string;
@@ -2341,6 +2348,76 @@ export class StudioDatabase {
     } catch {
       return [];
     }
+  }
+
+  public getKeyBackupStatus(): KeyBackupStatus {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'keyBackupStatusJson'")
+      .get() as { value: string } | undefined;
+    let stored: Partial<KeyBackupStatus> = {};
+    if (row?.value) {
+      try {
+        stored = JSON.parse(row.value) as Partial<KeyBackupStatus>;
+      } catch {
+        stored = {};
+      }
+    }
+    const policy = this.getSocialRecoveryPolicy();
+    return {
+      ...(typeof stored.seedPhraseBackedUpAt === 'string' && stored.seedPhraseBackedUpAt
+        ? { seedPhraseBackedUpAt: stored.seedPhraseBackedUpAt }
+        : {}),
+      ...(typeof stored.lastVaultExportAt === 'string' && stored.lastVaultExportAt
+        ? { lastVaultExportAt: stored.lastVaultExportAt }
+        : {}),
+      ...(stored.dismissedReminder === true ? { dismissedReminder: true } : {}),
+      hasSocialGuardians: Boolean(policy && policy.guardians.length > 0),
+    };
+  }
+
+  public recordKeyBackup(patch: {
+    seedPhraseBackedUpAt?: string;
+    lastVaultExportAt?: string;
+    dismissedReminder?: boolean;
+  }): KeyBackupStatus {
+    const current = this.getKeyBackupStatus();
+    const next = {
+      ...(current.seedPhraseBackedUpAt ? { seedPhraseBackedUpAt: current.seedPhraseBackedUpAt } : {}),
+      ...(current.lastVaultExportAt ? { lastVaultExportAt: current.lastVaultExportAt } : {}),
+      ...(current.dismissedReminder ? { dismissedReminder: true } : {}),
+      ...(patch.seedPhraseBackedUpAt !== undefined ? { seedPhraseBackedUpAt: patch.seedPhraseBackedUpAt } : {}),
+      ...(patch.lastVaultExportAt !== undefined ? { lastVaultExportAt: patch.lastVaultExportAt } : {}),
+      ...(patch.dismissedReminder !== undefined ? { dismissedReminder: Boolean(patch.dismissedReminder) } : {}),
+    };
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('keyBackupStatusJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(next));
+    return this.getKeyBackupStatus();
+  }
+
+  public getFeedRankingConfig(): Record<string, unknown> | null {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'feedRankingConfigJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) return null;
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public setFeedRankingConfig(config: Record<string, unknown>): Record<string, unknown> {
+    const clean = config && typeof config === 'object' ? config : {};
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('feedRankingConfigJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(clean));
+    return clean;
   }
 
   /**

@@ -687,6 +687,7 @@ export class DataManagementService {
       );
       fs.mkdirSync(path.dirname(targetFilePath), { recursive: true });
       fs.writeFileSync(targetFilePath, envelope, { encoding: 'utf8', mode: 0o600 });
+      ctx.db.recordKeyBackup({ lastVaultExportAt: new Date().toISOString() });
       const sizeBytes = fs.statSync(targetFilePath).size;
       return {
         filePath: targetFilePath,
@@ -766,6 +767,7 @@ export class DataManagementService {
       publicKeyPem: derived.publicKeyPem,
       privateKeyPem: derived.privateKeyPem,
     });
+    active.db.recordKeyBackup({ seedPhraseBackedUpAt: new Date().toISOString() });
     return {
       phrase,
       publicKeyFingerprint: rotated.publicKeyFingerprint,
