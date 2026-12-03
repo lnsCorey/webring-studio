@@ -1977,6 +1977,7 @@ function registerIpcHandlers() {
     return {
       policy: ctx.db.getSocialRecoveryPolicy(),
       eligibleFriends: friends,
+      health: ctx.db.getGuardianHealthReport(),
     };
   });
   ipcMain.handle('studio:recovery-set-policy', (_e, threshold: number, guardianSiteUrls: string[]) => {

@@ -1851,22 +1851,48 @@ export class SitePublisher {
       }
 
       this.generator.recordPublished(genResult.bundle);
+      db.recordPrimaryRelayOutcome(true);
       const outcome = { uploaded: totalUploaded, unchanged: plan.unchanged.length, removed: totalRemoved };
+      let mirrorNote = '';
+      const fallbackBase = (settings.fallbackRelayUrl || '').trim().replace(/\/+$/, '');
+      const fallbackHandle = (settings.fallbackRelayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+      if (fallbackBase && fallbackHandle && `${fallbackBase}/${fallbackHandle}`.toLowerCase() !== siteUrl.toLowerCase()) {
+        const mirrorRes = await this.publishToRelay(
+          {
+            ...settings,
+            relayUrl: fallbackBase,
+            relayHandle: fallbackHandle,
+            relayInviteCode: settings.fallbackRelayInviteCode,
+            fallbackRelayUrl: undefined,
+            fallbackRelayHandle: undefined,
+            fallbackRelayInviteCode: undefined,
+          },
+          stagingDir
+        );
+        mirrorNote = mirrorRes.success
+          ? ` · Mirrored public site to ${fallbackBase}/${fallbackHandle}.`
+          : ` · Mirror warning (${fallbackBase}/${fallbackHandle}): ${mirrorRes.message}`;
+      }
       return {
         success: true,
         mode: 'relay',
         destination: siteUrl,
         filesPublished: totalUploaded,
         ...outcome,
-        message: `Published to Community Relay (${siteUrl}): ${describeOutcome(outcome)}.`,
+        message: `Published to Community Relay (${siteUrl}): ${describeOutcome(outcome)}.${mirrorNote}`,
       };
     } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const health = db.recordPrimaryRelayOutcome(false, errMsg);
+      const healthNote = health.degraded
+        ? ' Primary relay has been unreachable across multiple checks — consider promoting your fallback mirror.'
+        : '';
       return {
         success: false,
         mode: 'relay',
         destination: siteUrl,
         filesPublished: 0,
-        message: `Community Relay publish failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Community Relay publish failed: ${errMsg}${healthNote}`,
       };
     }
   }

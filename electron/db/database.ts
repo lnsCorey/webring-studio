@@ -417,6 +417,10 @@ export interface PublishSettings {
   relayUrl?: string;
   relayHandle?: string;
   relayInviteCode?: string;
+  /** Optional secondary fallback Community Relay (mirrors public static site only; never .webring-vault). */
+  fallbackRelayUrl?: string;
+  fallbackRelayHandle?: string;
+  fallbackRelayInviteCode?: string;
   /** Set once the old single webring hub has been converted into a hosted ring. */
   legacyHubMigrated?: boolean;
   /** Set once sample content seeded by earlier versions has been cleaned up. */
@@ -458,6 +462,48 @@ export interface KeyBackupStatus {
   lastVaultExportAt?: string;
   hasSocialGuardians: boolean;
   dismissedReminder?: boolean;
+  guardianQuorumStatus?: 'none' | 'healthy' | 'degraded' | 'broken';
+  guardianHealthyCount?: number;
+  guardianThreshold?: number;
+}
+
+export interface SyncSessionClock {
+  cumulativeActiveDays: number;
+  lastUserSyncAt?: string;
+  totalSyncSessions: number;
+}
+
+export type GuardianHeartbeatStatus = 'healthy' | 'quiet' | 'unreachable' | 'key-changed' | 'unverified';
+
+export interface GuardianHealthEntry {
+  did: string;
+  siteUrl: string;
+  displayName: string;
+  status: GuardianHeartbeatStatus;
+  lastVerifiedAt?: string;
+  consecutiveFailures: number;
+  inactiveActiveDays: number;
+  detail: string;
+}
+
+export interface GuardianHealthReport {
+  hasPolicy: boolean;
+  threshold: number;
+  totalGuardians: number;
+  healthyCount: number;
+  quorumStatus: 'none' | 'healthy' | 'degraded' | 'broken';
+  cumulativeActiveDays: number;
+  guardians: GuardianHealthEntry[];
+}
+
+export interface PrimaryRelayHealth {
+  consecutiveFailures: number;
+  firstFailureAt?: string;
+  lastFailureAt?: string;
+  lastSuccessAt?: string;
+  lastError?: string;
+  /** True only after >=3 consecutive failures spanning >=30 minutes (hysteresis anti-flap guard). */
+  degraded: boolean;
 }
 
 export interface ActivityPubFederationSettings {
@@ -2363,6 +2409,7 @@ export class StudioDatabase {
       }
     }
     const policy = this.getSocialRecoveryPolicy();
+    const health = this.getGuardianHealthReport();
     return {
       ...(typeof stored.seedPhraseBackedUpAt === 'string' && stored.seedPhraseBackedUpAt
         ? { seedPhraseBackedUpAt: stored.seedPhraseBackedUpAt }
@@ -2372,7 +2419,330 @@ export class StudioDatabase {
         : {}),
       ...(stored.dismissedReminder === true ? { dismissedReminder: true } : {}),
       hasSocialGuardians: Boolean(policy && policy.guardians.length > 0),
+      guardianQuorumStatus: health.quorumStatus,
+      guardianHealthyCount: health.healthyCount,
+      guardianThreshold: health.threshold,
     };
+  }
+
+  public getSyncSessionClock(): SyncSessionClock {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'syncSessionClockJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) {
+      return { cumulativeActiveDays: 0, totalSyncSessions: 0 };
+    }
+    try {
+      const parsed = JSON.parse(row.value) as Partial<SyncSessionClock>;
+      return {
+        cumulativeActiveDays:
+          typeof parsed.cumulativeActiveDays === 'number' && Number.isFinite(parsed.cumulativeActiveDays)
+            ? Math.max(0, parsed.cumulativeActiveDays)
+            : 0,
+        ...(typeof parsed.lastUserSyncAt === 'string' && parsed.lastUserSyncAt
+          ? { lastUserSyncAt: parsed.lastUserSyncAt }
+          : {}),
+        totalSyncSessions:
+          typeof parsed.totalSyncSessions === 'number' && Number.isFinite(parsed.totalSyncSessions)
+            ? Math.max(0, Math.floor(parsed.totalSyncSessions))
+            : 0,
+      };
+    } catch {
+      return { cumulativeActiveDays: 0, totalSyncSessions: 0 };
+    }
+  }
+
+  /**
+   * Advances the relative user sync-delta clock. Gaps longer than 7 days between user sync
+   * sessions (digital detox / offline holiday) pause the clock so guardian staleness checks
+   * never fire false alarms when the user returns.
+   */
+  public recordSyncSessionTick(now: Date = new Date()): SyncSessionClock {
+    const prev = this.getSyncSessionClock();
+    const nowMs = now.getTime();
+    let nextActiveDays = prev.cumulativeActiveDays;
+    if (prev.lastUserSyncAt) {
+      const prevMs = Date.parse(prev.lastUserSyncAt);
+      if (Number.isFinite(prevMs) && nowMs > prevMs) {
+        const deltaDays = (nowMs - prevMs) / 86_400_000;
+        if (deltaDays <= 7) {
+          nextActiveDays = Math.round((nextActiveDays + deltaDays) * 1000) / 1000;
+        }
+      }
+    }
+    const next: SyncSessionClock = {
+      cumulativeActiveDays: nextActiveDays,
+      lastUserSyncAt: now.toISOString(),
+      totalSyncSessions: prev.totalSyncSessions + 1,
+    };
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('syncSessionClockJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(next));
+    return next;
+  }
+
+  private readGuardianHeartbeats(): Record<
+    string,
+    {
+      lastVerifiedAt?: string;
+      lastHealthyActiveDay?: number;
+      lastManifestUpdatedAt?: string;
+      lastManifestChangedActiveDay?: number;
+      consecutiveFailures: number;
+    }
+  > {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'guardianHeartbeatsJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) return {};
+    try {
+      const parsed = JSON.parse(row.value);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  public recordGuardianSyncOutcome(
+    rawSiteUrl: string,
+    outcome: {
+      success: boolean;
+      verifiedSignature: boolean;
+      keyChanged?: boolean;
+      manifestUpdatedAt?: string;
+    },
+    now: Date = new Date()
+  ): void {
+    const policy = this.getSocialRecoveryPolicy();
+    if (!policy || !policy.guardians.length) return;
+    const normalized = normalizeSiteUrl(rawSiteUrl);
+    const isGuardian = policy.guardians.some((g) => normalizeSiteUrl(g.siteUrl) === normalized);
+    if (!isGuardian) return;
+
+    const clock = this.getSyncSessionClock();
+    const map = this.readGuardianHeartbeats();
+    const cur = map[normalized] || { consecutiveFailures: 0 };
+
+    if (outcome.success && outcome.verifiedSignature && !outcome.keyChanged) {
+      const manifestChanged =
+        Boolean(outcome.manifestUpdatedAt) && outcome.manifestUpdatedAt !== cur.lastManifestUpdatedAt;
+      map[normalized] = {
+        lastVerifiedAt: now.toISOString(),
+        lastHealthyActiveDay: clock.cumulativeActiveDays,
+        lastManifestUpdatedAt: outcome.manifestUpdatedAt || cur.lastManifestUpdatedAt,
+        lastManifestChangedActiveDay:
+          manifestChanged || cur.lastManifestChangedActiveDay === undefined
+            ? clock.cumulativeActiveDays
+            : cur.lastManifestChangedActiveDay,
+        consecutiveFailures: 0,
+      };
+    } else if (!outcome.success) {
+      map[normalized] = {
+        ...cur,
+        consecutiveFailures: (cur.consecutiveFailures || 0) + 1,
+      };
+    }
+
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('guardianHeartbeatsJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(map));
+  }
+
+  public getGuardianHealthReport(): GuardianHealthReport {
+    const policy = this.getSocialRecoveryPolicy();
+    const clock = this.getSyncSessionClock();
+    if (!policy || !policy.guardians.length) {
+      return {
+        hasPolicy: false,
+        threshold: 0,
+        totalGuardians: 0,
+        healthyCount: 0,
+        quorumStatus: 'none',
+        cumulativeActiveDays: clock.cumulativeActiveDays,
+        guardians: [],
+      };
+    }
+
+    const heartbeats = this.readGuardianHeartbeats();
+    const friends = this.getFriends();
+    const friendByUrl = new Map(friends.map((f) => [normalizeSiteUrl(f.siteUrl), f]));
+
+    const entries: GuardianHealthEntry[] = policy.guardians.map((g) => {
+      const norm = normalizeSiteUrl(g.siteUrl);
+      const friend = friendByUrl.get(norm);
+      const hb = heartbeats[norm];
+      const consecutiveFailures = hb?.consecutiveFailures || 0;
+      const lastVerifiedAt = hb?.lastVerifiedAt || friend?.lastCrawledAt;
+      const anchorDay = hb?.lastManifestChangedActiveDay ?? hb?.lastHealthyActiveDay ?? 0;
+      const inactiveActiveDays = Math.max(0, Math.round((clock.cumulativeActiveDays - anchorDay) * 10) / 10);
+
+      let status: GuardianHeartbeatStatus = 'healthy';
+      let detail = 'Verified and active.';
+
+      if (friend?.keyStatus === 'changed') {
+        status = 'key-changed';
+        detail = 'Uncertified key change detected — verify with this friend or rotate guardian.';
+      } else if (consecutiveFailures >= 5) {
+        status = 'unreachable';
+        detail = `Unreachable across ${consecutiveFailures} consecutive sync attempts.`;
+      } else if (!lastVerifiedAt) {
+        status = 'unverified';
+        detail = 'Not yet verified by a sync session.';
+      } else if (inactiveActiveDays >= 180) {
+        status = 'quiet';
+        detail = `Site is reachable, but no newly signed updates seen in ${Math.floor(inactiveActiveDays)} active sync days.`;
+      }
+
+      return {
+        did: g.did,
+        siteUrl: norm,
+        displayName: friend?.displayName || g.displayName || norm,
+        status,
+        ...(lastVerifiedAt ? { lastVerifiedAt } : {}),
+        consecutiveFailures,
+        inactiveActiveDays,
+        detail,
+      };
+    });
+
+    const usableCount = entries.filter((e) => e.status === 'healthy' || e.status === 'quiet').length;
+    const fullyHealthyCount = entries.filter((e) => e.status === 'healthy').length;
+    let quorumStatus: 'healthy' | 'degraded' | 'broken' = 'healthy';
+    if (usableCount < policy.threshold) {
+      quorumStatus = 'broken';
+    } else if (
+      fullyHealthyCount < policy.threshold ||
+      (usableCount === policy.threshold && entries.length > policy.threshold)
+    ) {
+      quorumStatus = 'degraded';
+    }
+
+    return {
+      hasPolicy: true,
+      threshold: policy.threshold,
+      totalGuardians: entries.length,
+      healthyCount: usableCount,
+      quorumStatus,
+      cumulativeActiveDays: clock.cumulativeActiveDays,
+      guardians: entries,
+    };
+  }
+
+  public getPrimaryRelayHealth(): PrimaryRelayHealth {
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'primaryRelayHealthJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) {
+      return { consecutiveFailures: 0, degraded: false };
+    }
+    try {
+      const parsed = JSON.parse(row.value) as Partial<PrimaryRelayHealth>;
+      return {
+        consecutiveFailures: Math.max(0, Math.floor(Number(parsed.consecutiveFailures) || 0)),
+        ...(parsed.firstFailureAt ? { firstFailureAt: String(parsed.firstFailureAt) } : {}),
+        ...(parsed.lastFailureAt ? { lastFailureAt: String(parsed.lastFailureAt) } : {}),
+        ...(parsed.lastSuccessAt ? { lastSuccessAt: String(parsed.lastSuccessAt) } : {}),
+        ...(parsed.lastError ? { lastError: String(parsed.lastError) } : {}),
+        degraded: Boolean(parsed.degraded),
+      };
+    } catch {
+      return { consecutiveFailures: 0, degraded: false };
+    }
+  }
+
+  /**
+   * Records primary Community Relay health with hysteresis: marks `degraded` only after
+   * >=3 consecutive failures spanning >=30 minutes so brief host restarts never trigger flapping.
+   */
+  public recordPrimaryRelayOutcome(
+    ok: boolean,
+    error?: string,
+    now: Date = new Date()
+  ): PrimaryRelayHealth {
+    const prev = this.getPrimaryRelayHealth();
+    const nowIso = now.toISOString();
+    let next: PrimaryRelayHealth;
+    if (ok) {
+      next = {
+        consecutiveFailures: 0,
+        lastSuccessAt: nowIso,
+        degraded: false,
+      };
+    } else {
+      const failures = prev.consecutiveFailures + 1;
+      const firstFailureAt = prev.firstFailureAt || nowIso;
+      const firstMs = Date.parse(firstFailureAt);
+      const elapsedMs = Number.isFinite(firstMs) ? Math.max(0, now.getTime() - firstMs) : 0;
+      const degraded = failures >= 3 && elapsedMs >= 30 * 60 * 1000;
+      next = {
+        consecutiveFailures: failures,
+        firstFailureAt,
+        lastFailureAt: nowIso,
+        ...(prev.lastSuccessAt ? { lastSuccessAt: prev.lastSuccessAt } : {}),
+        ...(error ? { lastError: error.slice(0, 300) } : {}),
+        degraded,
+      };
+    }
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('primaryRelayHealthJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(next));
+    return next;
+  }
+
+  public getFriendMirrorUrls(rawSiteUrl: string): string[] {
+    const norm = normalizeSiteUrl(rawSiteUrl);
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'friendMirrorUrlsJson'")
+      .get() as { value: string } | undefined;
+    if (!row?.value) return [];
+    try {
+      const map = JSON.parse(row.value) as Record<string, string[]>;
+      const list = map?.[norm];
+      return Array.isArray(list) ? list.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 3) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public setFriendMirrorUrls(rawSiteUrl: string, mirrorUrls: string[]): void {
+    const norm = normalizeSiteUrl(rawSiteUrl);
+    const clean = Array.from(
+      new Set(
+        mirrorUrls
+          .map((u) => String(u || '').trim())
+          .filter((u) => /^https:\/\//i.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(u))
+          .map((u) => normalizeSiteUrl(u))
+          .filter((u) => u !== norm)
+      )
+    ).slice(0, 3);
+    const row = this.db
+      .prepare("SELECT value FROM local_settings WHERE key = 'friendMirrorUrlsJson'")
+      .get() as { value: string } | undefined;
+    let map: Record<string, string[]> = {};
+    if (row?.value) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (parsed && typeof parsed === 'object') map = parsed as Record<string, string[]>;
+      } catch {
+        map = {};
+      }
+    }
+    if (clean.length) {
+      map[norm] = clean;
+    } else {
+      delete map[norm];
+    }
+    this.db
+      .prepare(
+        "INSERT INTO local_settings (key, value) VALUES ('friendMirrorUrlsJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      )
+      .run(JSON.stringify(map));
   }
 
   public recordKeyBackup(patch: {
@@ -5958,6 +6328,15 @@ export class StudioDatabase {
       recoveryPolicy
     );
 
+    const fallbackBase = (publishSettings?.fallbackRelayUrl || '').trim().replace(/\/+$/, '');
+    const fallbackHandle = (publishSettings?.fallbackRelayHandle || '').trim().toLowerCase().replace(/^~+/, '');
+    const configuredMirrors =
+      fallbackBase && fallbackHandle ? [normalizeSiteUrl(`${fallbackBase}/${fallbackHandle}`)].filter((u) => u !== siteUrl) : [];
+    if (configuredMirrors.length) {
+      const existingAka = Array.isArray(didDocument.alsoKnownAs) ? didDocument.alsoKnownAs : [];
+      didDocument.alsoKnownAs = Array.from(new Set([...existingAka, ...configuredMirrors]));
+    }
+
     const profileUnsigned: ProfileDocument = {
       schemaVersion: WEBRING_SCHEMA_VERSION,
       did,
@@ -5976,6 +6355,7 @@ export class StudioDatabase {
       ...(rawProfile.appearance && Object.keys(rawProfile.appearance).length ? { appearance: rawProfile.appearance } : {}),
       ...(rawProfile.layout ? { layout: rawProfile.layout } : {}),
       atprotoHandle: rawProfile.atprotoHandle,
+      ...(configuredMirrors.length ? { mirrorUrls: configuredMirrors } : {}),
       ...(rawProfile.commentConfig ? { commentConfig: rawProfile.commentConfig } : {}),
       ...(rawProfile.analyticsAddon ? { analyticsAddon: rawProfile.analyticsAddon } : {}),
       ...(rawProfile.adsAddon ? { adsAddon: rawProfile.adsAddon } : {}),
