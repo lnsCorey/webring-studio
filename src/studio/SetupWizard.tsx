@@ -30,6 +30,17 @@ import {
 } from '../shared/setup';
 import { siteUrlToDidWeb } from '../shared/schema';
 
+export interface KeyBackupStatusView {
+  seedPhraseBackedUpAt?: string;
+  lastVaultExportAt?: string;
+  hasSocialGuardians: boolean;
+  dismissedReminder?: boolean;
+}
+
+export const DEFAULT_COMMUNITY_RELAYS: Array<{ label: string; url: string }> = [
+  { label: 'Tech Hub Relay', url: 'https://techhub.lines2code.com' },
+];
+
 /** The engine calls the wizard uses (see electron/preload.ts). */
 export interface SetupApi {
   getSetupStatus: (options?: { checkGitHub?: boolean }) => Promise<SetupStatus>;
@@ -65,6 +76,12 @@ export interface SetupApi {
     siteUrl?: string;
     message?: string;
   }>;
+  rotateKeyToSeedPhrase?: (wordCount?: 12 | 24) => Promise<{
+    phrase: string;
+    publicKeyFingerprint: string;
+    rotationCount: number;
+  }>;
+  copyText?: (text: string) => Promise<unknown>;
 }
 
 type Screen = 'welcome' | SetupStepId | 'next';
@@ -153,6 +170,9 @@ export function SetupWizard(props: {
     remotePath: string;
   }) => Promise<void>;
   onEnableSchedule: (destination?: SetupDeployMethod) => Promise<void>;
+  suggestedRelays?: Array<{ label: string; url: string }>;
+  keyBackupStatus?: KeyBackupStatusView | null;
+  onOpenIdentityRecovery?: () => void;
   onChanged: () => void;
   onClose: () => void;
 }) {
@@ -161,6 +181,8 @@ export function SetupWizard(props: {
   const [screen, setScreen] = useState<Screen>('welcome');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [onboardingPhrase, setOnboardingPhrase] = useState<string | null>(null);
+  const [copiedPhrase, setCopiedPhrase] = useState(false);
 
   // Publishing mode (defaults to Relay — Easy)
   const [selectedMode, setSelectedMode] = useState<SetupDeployMethod>(
@@ -654,6 +676,58 @@ export function SetupWizard(props: {
                     </div>
                   )}
 
+                  {(() => {
+                    const seen = new Set<string>();
+                    const relays = [...(props.suggestedRelays || []), ...DEFAULT_COMMUNITY_RELAYS].filter((r) => {
+                      const norm = r.url.trim().replace(/\/+$/, '').toLowerCase();
+                      if (!norm || seen.has(norm)) return false;
+                      seen.add(norm);
+                      return true;
+                    });
+                    if (!relays.length) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-slate-400">Quick-pick a Community Relay:</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {relays.map((r) => {
+                            const selected =
+                              relayUrl.trim().replace(/\/+$/, '').toLowerCase() ===
+                              r.url.trim().replace(/\/+$/, '').toLowerCase();
+                            return (
+                              <button
+                                key={r.url}
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setRelayUrl(r.url);
+                                  if (!api.probeRelay) return;
+                                  setBusy(true);
+                                  setError('');
+                                  try {
+                                    const res = await api.probeRelay(r.url);
+                                    setRelayProbe(res);
+                                    if (!res.ok) setError(res.message || 'Community Relay is not enabled on that Hub.');
+                                  } catch (err) {
+                                    setError(message(err));
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-xs border transition ${
+                                  selected
+                                    ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                {r.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block text-xs text-slate-400">
                       Webring Hub URL
@@ -1079,8 +1153,8 @@ export function SetupWizard(props: {
                     <Users className="w-4 h-4" /> Add a friend
                   </div>
                   <p className="text-slate-400">
-                    In <strong>Friends &amp; Webrings</strong>, paste a friend's site address. Send them yours (
-                    {status?.siteUrl}) so they can add you back, or join a webring.
+                    In <strong>Friends &amp; Circle</strong>, paste a friend&apos;s site address, or open{' '}
+                    <strong>Communities</strong> to join a Hub and browse members.
                   </p>
                 </div>
                 <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
@@ -1088,7 +1162,7 @@ export function SetupWizard(props: {
                     <Wand2 className="w-4 h-4" /> Put it on autopilot
                   </div>
                   <p className="text-slate-400">
-                    Studio can sync every hour and publish once a day when something changed, while it's running in the
+                    Studio can sync every hour and publish once a day when something changed, while it&apos;s running in the
                     menu bar.
                   </p>
                   <button
@@ -1105,6 +1179,94 @@ export function SetupWizard(props: {
                       'Turn on the schedule'
                     )}
                   </button>
+                </div>
+                <div className="sm:col-span-2 p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-emerald-300 flex items-center gap-2">
+                      <KeyRound className="w-4 h-4" /> Protect your identity key (optional)
+                    </div>
+                    {(onboardingPhrase ||
+                      props.keyBackupStatus?.seedPhraseBackedUpAt ||
+                      props.keyBackupStatus?.lastVaultExportAt ||
+                      props.keyBackupStatus?.hasSocialGuardians) && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                        ✓ Backed up
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-400">
+                    Your Ed25519 signing key lives only on this computer. Create a 12-word recovery phrase or export an
+                    encrypted <code>.webring-vault</code> so a lost laptop never costs you your identity.
+                  </p>
+                  {onboardingPhrase ? (
+                    <div className="p-3 rounded-xl bg-slate-900 border border-emerald-500/30 space-y-2">
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 font-mono text-[11px] text-emerald-200">
+                        {onboardingPhrase.split(/\s+/).map((word, idx) => (
+                          <div key={idx} className="px-2 py-1 rounded bg-slate-950 border border-slate-800">
+                            <span className="text-slate-500 mr-1">{idx + 1}.</span>
+                            {word}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          className={secondaryButton}
+                          onClick={async () => {
+                            if (api.copyText) {
+                              await api.copyText(onboardingPhrase);
+                            } else {
+                              await navigator.clipboard?.writeText(onboardingPhrase);
+                            }
+                            setCopiedPhrase(true);
+                          }}
+                        >
+                          <Copy className="w-3.5 h-3.5" /> {copiedPhrase ? 'Copied!' : 'Copy phrase'}
+                        </button>
+                        <span className="text-[11px] text-amber-300">
+                          Write these 12 words down offline — they won&apos;t be shown again. Publish once to update your
+                          rotation certificate.
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {api.rotateKeyToSeedPhrase && (
+                        <button
+                          type="button"
+                          className={secondaryButton}
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setError('');
+                            try {
+                              const res = await api.rotateKeyToSeedPhrase!(12);
+                              setOnboardingPhrase(res.phrase);
+                              props.onChanged();
+                            } catch (err) {
+                              setError(message(err));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          <KeyRound className="w-3.5 h-3.5" /> Generate 12-word recovery phrase
+                        </button>
+                      )}
+                      {props.onOpenIdentityRecovery && (
+                        <button
+                          type="button"
+                          className={secondaryButton}
+                          onClick={() => {
+                            props.onClose();
+                            props.onOpenIdentityRecovery!();
+                          }}
+                        >
+                          Open Recovery Vault &amp; Guardians
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </>
@@ -1148,10 +1310,24 @@ export function SetupWizard(props: {
 }
 
 /** The Setup & Health checklist on the Publish tab: stays useful after setup (revoked sign-in, mismatched address, site down). */
-export function SetupHealthCard(props: { status: SetupStatus | null; onOpenWizard: () => void; onRefresh: () => void }) {
-  const { status } = props;
+export function SetupHealthCard(props: {
+  status: SetupStatus | null;
+  keyBackupStatus?: KeyBackupStatusView | null;
+  onOpenWizard: () => void;
+  onRefresh: () => void;
+  onOpenRecovery?: () => void;
+  onDismissKeyBackup?: () => void;
+}) {
+  const { status, keyBackupStatus } = props;
   if (!status) return null;
-  const needsAttention = status.steps.some((s) => s.state === 'attention');
+  const needsKeyBackup = Boolean(
+    keyBackupStatus &&
+      !keyBackupStatus.seedPhraseBackedUpAt &&
+      !keyBackupStatus.lastVaultExportAt &&
+      !keyBackupStatus.hasSocialGuardians &&
+      !keyBackupStatus.dismissedReminder
+  );
+  const needsAttention = status.steps.some((s) => s.state === 'attention') || needsKeyBackup;
   return (
     <div
       className={`rounded-2xl p-5 border space-y-3 ${
@@ -1184,6 +1360,39 @@ export function SetupHealthCard(props: { status: SetupStatus | null; onOpenWizar
             </span>
           </li>
         ))}
+        {needsKeyBackup && (
+          <li className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            <span className="flex items-start gap-2">
+              <StepIcon state="attention" />
+              <span>
+                <strong className="text-slate-200">Identity Key Backup:</strong>{' '}
+                <span className="text-amber-200">
+                  No recovery phrase, encrypted vault, or Social Guardians configured yet.
+                </span>
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              {props.onOpenRecovery && (
+                <button
+                  type="button"
+                  onClick={props.onOpenRecovery}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
+                >
+                  Back up key
+                </button>
+              )}
+              {props.onDismissKeyBackup && (
+                <button
+                  type="button"
+                  onClick={props.onDismissKeyBackup}
+                  className="px-2 py-1 rounded-lg text-slate-400 hover:text-slate-200 text-[11px]"
+                >
+                  Dismiss
+                </button>
+              )}
+            </span>
+          </li>
+        )}
       </ul>
     </div>
   );

@@ -42,6 +42,7 @@ import {
   FeedRankingContext,
   isCloseFriendRelationship,
   loadFeedRankingConfig,
+  normalizeFeedRankingConfig,
   normalizeSiteKey,
   rankFeedEntries,
   saveFeedRankingConfig,
@@ -90,7 +91,7 @@ import {
   CommunityMemberViewItem,
 } from './CommunitiesPanel';
 import { WebringShareBlock } from './QrCodeSvg';
-import { SetupApi, SetupHealthCard, SetupWizard } from './SetupWizard';
+import { KeyBackupStatusView, SetupApi, SetupHealthCard, SetupWizard } from './SetupWizard';
 import {
   DeletePersonaModal,
   PersonaCleanupOptionsPayload,
@@ -975,6 +976,14 @@ declare global {
       revealDataPath: DataSettingsApi['revealDataPath'];
       onDataBackupCompleted?: DataSettingsApi['onDataBackupCompleted'];
       setAppTheme?: (theme: 'dark' | 'light' | 'system') => Promise<{ ok: boolean; shouldUseDarkColors: boolean }>;
+      getKeyBackupStatus?: () => Promise<KeyBackupStatusView>;
+      recordKeyBackup?: (patch: {
+        seedPhraseBackedUpAt?: string;
+        lastVaultExportAt?: string;
+        dismissedReminder?: boolean;
+      }) => Promise<KeyBackupStatusView>;
+      getFeedRanking?: () => Promise<Record<string, unknown> | null>;
+      setFeedRanking?: (config: Record<string, unknown>) => Promise<Record<string, unknown>>;
     };
   }
 }
@@ -1097,6 +1106,7 @@ export const App: React.FC = () => {
   const [pendingHubAuth, setPendingHubAuth] = useState<HubAuthRequestView | null>(null);
   const [feedScope, setFeedScopeState] = useState<FeedScope>(loadFeedScope);
   const [feedRanking, setFeedRankingState] = useState<FeedRankingConfig>(() => ({ ...DEFAULT_FEED_RANKING }));
+  const [keyBackupStatus, setKeyBackupStatus] = useState<KeyBackupStatusView | null>(null);
   useEffect(() => {
     setOpenFeedAlbum(null);
   }, [feedScope, activeTab]);
@@ -1657,6 +1667,8 @@ export const App: React.FC = () => {
           openExternal: window.studioApi.openExternal,
           probeRelay: window.studioApi.probeRelay,
           claimRelaySlot: window.studioApi.claimRelaySlot,
+          rotateKeyToSeedPhrase: window.studioApi.rotateKeyToSeedPhrase,
+          copyText: window.studioApi.copyText,
         }
       : null;
 
@@ -3336,12 +3348,49 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    setFeedRankingState(loadFeedRankingConfig(activePersonaId));
+    let cancelled = false;
+    const localCfg = loadFeedRankingConfig(activePersonaId);
+    setFeedRankingState(localCfg);
+    if (window.studioApi?.getFeedRanking) {
+      void window.studioApi
+        .getFeedRanking()
+        .then((stored) => {
+          if (cancelled) return;
+          if (stored && typeof stored === 'object') {
+            const normalized = normalizeFeedRankingConfig(stored);
+            setFeedRankingState(normalized);
+            saveFeedRankingConfig(activePersonaId, normalized);
+          } else if (
+            localCfg.mode !== DEFAULT_FEED_RANKING.mode ||
+            localCfg.gravity !== DEFAULT_FEED_RANKING.gravity ||
+            localCfg.commentWeight !== DEFAULT_FEED_RANKING.commentWeight ||
+            localCfg.endorsementWeight !== DEFAULT_FEED_RANKING.endorsementWeight ||
+            localCfg.closeFriendBoost !== DEFAULT_FEED_RANKING.closeFriendBoost ||
+            localCfg.interestBoost !== DEFAULT_FEED_RANKING.interestBoost ||
+            localCfg.albumBoost !== DEFAULT_FEED_RANKING.albumBoost
+          ) {
+            void window.studioApi?.setFeedRanking?.(localCfg as unknown as Record<string, unknown>);
+          }
+        })
+        .catch(() => undefined);
+    }
+    if (window.studioApi?.getKeyBackupStatus) {
+      void window.studioApi
+        .getKeyBackupStatus()
+        .then((st) => {
+          if (!cancelled) setKeyBackupStatus(st);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
   }, [activePersonaId]);
 
   const handleUpdateFeedRanking = (next: FeedRankingConfig) => {
     setFeedRankingState(next);
     saveFeedRankingConfig(activePersonaId, next);
+    void window.studioApi?.setFeedRanking?.(next as unknown as Record<string, unknown>);
   };
 
   if (!bundle) {
@@ -6605,8 +6654,19 @@ export const App: React.FC = () => {
               {setupApi && (
                 <SetupHealthCard
                   status={setupStatus}
+                  keyBackupStatus={keyBackupStatus}
                   onOpenWizard={() => void openSetupWizard()}
-                  onRefresh={() => void refreshSetupStatus(true)}
+                  onRefresh={() => {
+                    void refreshSetupStatus(true);
+                    void window.studioApi?.getKeyBackupStatus?.().then(setKeyBackupStatus).catch(() => undefined);
+                  }}
+                  onOpenRecovery={() => setActiveTab('data')}
+                  onDismissKeyBackup={() => {
+                    void window.studioApi
+                      ?.recordKeyBackup?.({ dismissedReminder: true })
+                      .then(setKeyBackupStatus)
+                      .catch(() => undefined);
+                  }}
                 />
               )}
 
@@ -10873,6 +10933,11 @@ git push -u origin main --force`}
         <SetupWizard
           key={activePersonaId}
           api={setupApi}
+          suggestedRelays={webringHubs
+            .filter((h) => h.extensions?.some((e) => e.id === 'relay'))
+            .map((h) => ({ label: h.title || h.url, url: h.url }))}
+          keyBackupStatus={keyBackupStatus}
+          onOpenIdentityRecovery={() => setActiveTab('data')}
           profile={{
             displayName: bundle.profile.displayName,
             bio: bundle.profile.bio,

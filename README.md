@@ -21,10 +21,11 @@ Sites talk to each other only through those static files. Each site publishes si
 Highlights:
 
 - Profile, **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, threaded replies, likes, shares and photo albums
-- Friends, with a private-by-default social graph, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders)
-- Curated webrings with Prev / Next / Random navigation, plus optional **Webring Hubs** (with signed webhook pings and zero-trust Community Relay hosting)
-- **Identity resilience:** AES-256-GCM `.webring-vault` portable backups, 12/24-word Ed25519 seed phrases, and **M-of-N Social Recovery** with trusted Guardians
-- **Zero-trust federation:** cross-post and pull replies from **Bluesky (AT Protocol)** and **ActivityPub / Fediverse** (with a passive Hub mailbox and federated post deletion)
+- **Friends & Circle:** private-by-default social graph, **★ Your Circle** inner-circle view in the Neighborhood Feed, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders persisted in SQLite)
+- **Communities & Opt-In Webring Kiosk:** join private-by-default `webring-hub-php` communities (with 3-tier `private`/`members`/`public` visibility), browse Sister Communities, surf opted-in members via `Prev / Random / Next`, and emit a zero-JS `<nav class="community-bar">` on public opt-in profiles
+- **Blind Community Relay hosting:** 1-click quick-pick onboarding onto any `webring-hub-php` Relay (a dumb static file store for your locally Ed25519-signed site — zero GitHub/DNS required)
+- **Zero-backend identity recovery:** 12/24-word Ed25519 recovery seed phrases (offered right in onboarding), AES-256-GCM `.webring-vault` portable backups (SQLite + keys, safe for iCloud/Google Drive), and **M-of-N Social Recovery** with trusted Guardians
+- **Client-side federation:** direct Electron XRPC cross-posting & reply ingestion for **Bluesky (AT Protocol)** and local RSA-2048 HTTP-Signature **ActivityPub / Fediverse** delivery paired with a strictly passive Hub holding mailbox (`ap-mailbox`) and federated post deletion
 - Multiple **personas**, fully separated from one another
 - Scheduled syncing and publishing, running from the menu bar
 - An MCP server so AI agents can work with Studio for you
@@ -75,12 +76,12 @@ The first launch creates an empty primary persona. Start by setting your site's 
 
 1. It explains how Studio works: your computer holds the database and keys, and **Publish** copies signed files to your public site.
 2. You enter your name and choose how to host your site:
-   - **Community Relay (fastest, no GitHub/FTP needed):** connect to a friend's or community's `webring-hub-php` Relay, claim a clean `/<handle>` address (with an optional invite code), and upload your signed static site directly.
+   - **Community Relay (fastest, no GitHub/FTP needed):** quick-pick a known Community Relay (or enter any `webring-hub-php` Relay URL), claim a clean `/<handle>` address, and upload your locally Ed25519-signed static site directly.
    - **GitHub Pages:** sign in with GitHub via a short device code (no manual token needed) and Studio creates `<username>.github.io` and sets your `did:web` identity.
    - **SFTP / FTP or Local Folder:** connect your own web host or export folder.
 3. **Publish:** your site is built, signed with your Ed25519 key, and uploaded.
 4. **Going live:** Studio checks that your site is reachable and signed with your key.
-5. **What's next:** Publish vs Sync, adding friends, and an optional one-click schedule.
+5. **What's next:** Publish vs Sync, adding friends to **Friends & Circle**, joining **Communities**, an optional one-click schedule, and optional **12-word recovery phrase / `.webring-vault` key backup**.
 
 You can close the wizard at any point and continue later from **Start setup** in the banner, or from the **Setup & Health** card on the Publish tab. That card stays useful afterwards: it flags a broken connection, a site address mismatch, or a site that's down.
 
