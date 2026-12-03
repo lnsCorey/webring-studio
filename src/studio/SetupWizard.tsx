@@ -35,6 +35,9 @@ export interface KeyBackupStatusView {
   lastVaultExportAt?: string;
   hasSocialGuardians: boolean;
   dismissedReminder?: boolean;
+  guardianQuorumStatus?: 'none' | 'healthy' | 'degraded' | 'broken';
+  guardianHealthyCount?: number;
+  guardianThreshold?: number;
 }
 
 export const DEFAULT_COMMUNITY_RELAYS: Array<{ label: string; url: string }> = [
@@ -1327,7 +1330,11 @@ export function SetupHealthCard(props: {
       !keyBackupStatus.hasSocialGuardians &&
       !keyBackupStatus.dismissedReminder
   );
-  const needsAttention = status.steps.some((s) => s.state === 'attention') || needsKeyBackup;
+  const guardianQuorumIssue = Boolean(
+    keyBackupStatus &&
+      (keyBackupStatus.guardianQuorumStatus === 'broken' || keyBackupStatus.guardianQuorumStatus === 'degraded')
+  );
+  const needsAttention = status.steps.some((s) => s.state === 'attention') || needsKeyBackup || guardianQuorumIssue;
   return (
     <div
       className={`rounded-2xl p-5 border space-y-3 ${
@@ -1391,6 +1398,30 @@ export function SetupHealthCard(props: {
                 </button>
               )}
             </span>
+          </li>
+        )}
+        {guardianQuorumIssue && keyBackupStatus && (
+          <li className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            <span className="flex items-start gap-2">
+              <StepIcon state="attention" />
+              <span>
+                <strong className="text-slate-200">Recovery Guardians:</strong>{' '}
+                <span className="text-amber-200">
+                  {keyBackupStatus.guardianQuorumStatus === 'broken'
+                    ? `Quorum broken (${keyBackupStatus.guardianHealthyCount ?? 0} healthy, need ${keyBackupStatus.guardianThreshold ?? 1}) — rotate guardians now.`
+                    : `Low guardian redundancy (${keyBackupStatus.guardianHealthyCount ?? 0} healthy, threshold ${keyBackupStatus.guardianThreshold ?? 1}).`}
+                </span>
+              </span>
+            </span>
+            {props.onOpenRecovery && (
+              <button
+                type="button"
+                onClick={props.onOpenRecovery}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
+              >
+                Review guardians
+              </button>
+            )}
           </li>
         )}
       </ul>

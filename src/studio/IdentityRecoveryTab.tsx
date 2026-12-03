@@ -21,6 +21,27 @@ import type {
   SocialRecoveryRequest,
 } from '../shared/schema';
 
+export interface GuardianHealthEntryView {
+  did: string;
+  siteUrl: string;
+  displayName: string;
+  status: 'healthy' | 'quiet' | 'unreachable' | 'key-changed' | 'unverified';
+  lastVerifiedAt?: string;
+  consecutiveFailures: number;
+  inactiveActiveDays: number;
+  detail: string;
+}
+
+export interface GuardianHealthReportView {
+  hasPolicy: boolean;
+  threshold: number;
+  totalGuardians: number;
+  healthyCount: number;
+  quorumStatus: 'none' | 'healthy' | 'degraded' | 'broken';
+  cumulativeActiveDays: number;
+  guardians: GuardianHealthEntryView[];
+}
+
 export interface EligibleGuardianFriend {
   did: string;
   siteUrl: string;
@@ -71,6 +92,7 @@ export interface IdentityRecoveryApi {
   getSocialRecoveryState?: () => Promise<{
     policy: SocialRecoveryPolicy | null;
     eligibleFriends: EligibleGuardianFriend[];
+    health?: GuardianHealthReportView;
   }>;
   setSocialRecoveryPolicy?: (
     threshold: number,
@@ -127,6 +149,7 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
 
   // Social Recovery (M-of-N Guardians) state
   const [recoveryPolicy, setRecoveryPolicy] = useState<SocialRecoveryPolicy | null>(null);
+  const [guardianHealth, setGuardianHealth] = useState<GuardianHealthReportView | null>(null);
   const [eligibleFriends, setEligibleFriends] = useState<EligibleGuardianFriend[]>([]);
   const [selectedGuardians, setSelectedGuardians] = useState<string[]>([]);
   const [guardianThreshold, setGuardianThreshold] = useState<number>(2);
@@ -147,6 +170,7 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
     try {
       const state = await api.getSocialRecoveryState();
       setRecoveryPolicy(state.policy);
+      setGuardianHealth(state.health || null);
       setEligibleFriends(state.eligibleFriends);
       if (state.policy) {
         setSelectedGuardians(state.policy.guardians.map((g) => g.siteUrl));
@@ -784,6 +808,74 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
               </div>
             )}
           </div>
+
+          {guardianHealth && guardianHealth.hasPolicy && (
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-2 ${
+                guardianHealth.quorumStatus === 'broken'
+                  ? 'bg-rose-500/10 border-rose-500/40 text-rose-200'
+                  : guardianHealth.quorumStatus === 'degraded'
+                    ? 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold flex items-center gap-1.5">
+                  {guardianHealth.quorumStatus === 'broken' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                  ) : guardianHealth.quorumStatus === 'degraded' ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  Guardian Heartbeat:{' '}
+                  {guardianHealth.quorumStatus === 'broken'
+                    ? `Quorum at risk (${guardianHealth.healthyCount}/${guardianHealth.totalGuardians} healthy, need ${guardianHealth.threshold})`
+                    : guardianHealth.quorumStatus === 'degraded'
+                      ? `Low redundancy (${guardianHealth.healthyCount}/${guardianHealth.totalGuardians} healthy, threshold ${guardianHealth.threshold})`
+                      : `Healthy (${guardianHealth.healthyCount}/${guardianHealth.totalGuardians} verified, threshold ${guardianHealth.threshold})`}
+                </span>
+                <span className="text-[11px] opacity-80">
+                  Sync-delta clock: {Math.floor(guardianHealth.cumulativeActiveDays)} active day
+                  {Math.floor(guardianHealth.cumulativeActiveDays) === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {guardianHealth.guardians.map((g) => (
+                  <div
+                    key={g.did}
+                    className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/60 border border-slate-800/80 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-200 truncate">{g.displayName}</div>
+                      <div className="text-slate-400 truncate">{g.detail}</div>
+                    </div>
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 rounded font-semibold ${
+                        g.status === 'healthy'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : g.status === 'quiet'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : g.status === 'unverified'
+                              ? 'bg-slate-700 text-slate-300'
+                              : 'bg-rose-500/20 text-rose-200'
+                      }`}
+                    >
+                      {g.status === 'healthy'
+                        ? 'Healthy'
+                        : g.status === 'quiet'
+                          ? 'Quiet'
+                          : g.status === 'unverified'
+                            ? 'Pending sync'
+                            : g.status === 'key-changed'
+                              ? 'Key changed'
+                              : 'Unreachable'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {eligibleFriends.length === 0 ? (
             <p className="text-xs text-slate-400">

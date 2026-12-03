@@ -52,6 +52,8 @@ export interface CrawlSiteResult {
   deferred?: boolean;
   /** After a failed sync: when Sync All will try this friend again. */
   retryAfter?: string;
+  /** True when the friend's primary site failed and Studio transparently verified a cached mirror. */
+  usedMirrorUrl?: string;
   error?: string;
   /**
    * Documents the crawl couldn't use (a parse error, a rejected write, an HTTP error other than
@@ -472,23 +474,44 @@ export class RingCrawler {
     localDirOverride: string | undefined,
     applyFeedWindow: boolean
   ): Promise<CrawlSiteResult> {
-    const result = await this.crawlSite(friendSiteUrl, localDirOverride, applyFeedWindow);
+    let result = await this.crawlSite(friendSiteUrl, localDirOverride, applyFeedWindow);
     if (localDirOverride || result.blocked) return result;
+    // If primary failed (e.g. 503/network outage) and we have cached mirror URLs + a pinned key,
+    // transparently try each mirror and accept ONLY if it verifies against the exact pinned key.
+    if (!result.success && !result.keyChangedWarning) {
+      const normalized = normalizeSiteUrl(friendSiteUrl);
+      const existing = this.db.getFriendBySiteUrl(normalized);
+      const mirrors = existing?.pinnedPublicKeyPem ? this.db.getFriendMirrorUrls(normalized) : [];
+      for (const mirrorUrl of mirrors) {
+        const mirrorRes = await this.crawlSite(friendSiteUrl, undefined, applyFeedWindow, mirrorUrl);
+        if (mirrorRes.success && mirrorRes.verifiedSignature && !mirrorRes.keyChangedWarning) {
+          result = { ...mirrorRes, usedMirrorUrl: mirrorUrl };
+          break;
+        }
+      }
+    }
     if (result.success) {
       this.db.clearSyncFailures(result.siteUrl);
     } else {
       const retryAfter = this.db.recordSyncFailure(result.siteUrl);
       if (retryAfter) result.retryAfter = retryAfter;
     }
+    this.db.recordGuardianSyncOutcome(result.siteUrl, {
+      success: result.success,
+      verifiedSignature: result.verifiedSignature,
+      keyChanged: Boolean(result.keyChangedWarning),
+    });
     return result;
   }
 
   private async crawlSite(
     friendSiteUrl: string,
     localDirOverride: string | undefined,
-    applyFeedWindow: boolean
+    applyFeedWindow: boolean,
+    fetchBaseOverride?: string
   ): Promise<CrawlSiteResult> {
     const normalizedFriendUrl = normalizeSiteUrl(friendSiteUrl);
+    const activeFetchBase = fetchBaseOverride ? normalizeSiteUrl(fetchBaseOverride) : normalizedFriendUrl;
     if (this.db.getModerationAction(normalizedFriendUrl) === 'block') {
       return {
         siteUrl: normalizedFriendUrl,
@@ -510,7 +533,7 @@ export class RingCrawler {
       let cleanPath = relEndpoint.trim();
       if (/^https?:\/\//i.test(cleanPath)) {
         const parsed = new URL(cleanPath);
-        const baseOrigin = new URL(normalizedFriendUrl).origin;
+        const baseOrigin = new URL(activeFetchBase).origin;
         if (parsed.origin !== baseOrigin) {
           throw new Error(`Cross-origin endpoint rejected: ${relEndpoint}`);
         }
@@ -523,7 +546,7 @@ export class RingCrawler {
       if (localDirOverride) {
         return path.join(localDirOverride, cleanRel);
       }
-      return `${normalizedFriendUrl}/${cleanRel}`;
+      return `${activeFetchBase}/${cleanRel}`;
     };
 
     const unchanged: string[] = [];
@@ -588,6 +611,19 @@ export class RingCrawler {
       // One pinned key per site, shared with ring hubs and members (site_keys)
       const existingPinnedKey =
         this.db.getSiteKey(normalizedFriendUrl)?.publicKeyPem || existingFriend?.pinnedPublicKeyPem || '';
+      if (fetchBaseOverride && (!existingPinnedKey || fetchedPublicKeyPem !== existingPinnedKey)) {
+        return {
+          siteUrl: normalizedFriendUrl,
+          success: false,
+          itemsIndexed: 0,
+          photosIndexed: 0,
+          endorsementsFound: 0,
+          entriesRejected: 0,
+          entriesPruned: 0,
+          verifiedSignature: false,
+          error: 'Mirror public key does not match pinned Ed25519 key; rejected.',
+        };
+      }
       let pinStatus: 'pinned' | 'changed' = 'pinned';
       if (fetchedPublicKeyPem) {
         // Pins on first sight; advances if a signed KeyRotationCertificate chain verifies; marks 'changed' otherwise
@@ -677,6 +713,9 @@ export class RingCrawler {
           keyStatus,
           lastCrawledAt: crawledAt,
         });
+        if (!fetchBaseOverride && Array.isArray(profile.mirrorUrls)) {
+          this.db.setFriendMirrorUrls(normalizedFriendUrl, profile.mirrorUrls);
+        }
         this.db.clearNeedsRecrawl(normalizedFriendUrl);
       } else if (existingFriend) {
         this.db.updateFriendVerificationState(normalizedFriendUrl, {
@@ -1072,6 +1111,7 @@ export class RingCrawler {
   ): Promise<CrawlSiteResult[]> {
     // A proxy that can't be unlocked stops the whole run once, before any friend is contacted
     requireUsableProxy(this.db.getProxySettings());
+    this.db.recordSyncSessionTick();
     const concurrency = options.concurrency ?? SYNC_CONCURRENCY;
     const friends = this.db.getFriends();
     const recrawlFirst = this.db.getNeedsRecrawlUrls();

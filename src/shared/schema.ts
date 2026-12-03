@@ -400,6 +400,8 @@ export const ProfileDocumentSchema = z.object({
   appearance: AppearanceSchema.optional(),
   layout: z.array(z.unknown()).transform(parseLayout).optional().catch(undefined),
   atprotoHandle: z.string().optional(),
+  /** Optional secondary mirror URLs (e.g. fallback Community Relay) signed by the same Ed25519 key. */
+  mirrorUrls: z.array(z.string()).max(3).optional(),
   commentConfig: CommentConfigSchema.optional(),
   analyticsAddon: AnalyticsAddonSchema.optional(),
   adsAddon: AdsAddonSchema.optional(),
@@ -678,6 +680,8 @@ export const FriendConnectionSchema = z.object({
   visibility: FriendVisibilitySchema.default('private').optional(),
   /** True when this friend is part of "Your Circle" (inner circle directory & Neighborhood Feed filter). */
   inCircle: z.boolean().default(false).optional(),
+  /** Cached secondary mirror URLs advertised in this friend's signed profile.json / did.json. */
+  mirrorUrls: z.array(z.string()).max(3).optional(),
   pinnedPublicKeyPem: z.string().optional(),
   keyStatus: FriendKeyStatusSchema.default('unverified').optional(),
   lastCrawledAt: z.string().optional(),

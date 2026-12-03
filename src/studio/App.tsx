@@ -183,6 +183,9 @@ interface PublishSettingsState {
   relayUrl?: string;
   relayHandle?: string;
   relayInviteCode?: string;
+  fallbackRelayUrl?: string;
+  fallbackRelayHandle?: string;
+  fallbackRelayInviteCode?: string;
   deployMethod?: 'github' | 'remote' | 'relay';
   lastDeployedTarget?: {
     method: 'github' | 'remote' | 'relay';
@@ -7684,6 +7687,67 @@ export const App: React.FC = () => {
                         >
                           {relayClaiming ? 'Claiming…' : 'Claim / Connect Slot'}
                         </button>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-200">
+                          Secondary Fallback Relay Mirror (optional)
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Mirrors your signed <strong>public static site</strong> to a second Relay on every publish and
+                          publishes it in <code>mirrorUrls</code> / <code>alsoKnownAs</code> so friends&apos; Studios
+                          automatically fail over if your primary host goes down (verifying your exact pinned Ed25519 key).
+                          Private <code>.webring-vault</code> backups are never uploaded to public Relays.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                            Fallback Relay URL
+                          </label>
+                          <input
+                            type="url"
+                            value={publishSettings.fallbackRelayUrl || ''}
+                            onChange={(e) =>
+                              setPublishSettings((prev) => ({ ...prev, fallbackRelayUrl: e.target.value }))
+                            }
+                            placeholder="https://backup-hub.example.org"
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                            Fallback Handle
+                          </label>
+                          <input
+                            type="text"
+                            value={publishSettings.fallbackRelayHandle || ''}
+                            onChange={(e) =>
+                              setPublishSettings((prev) => ({
+                                ...prev,
+                                fallbackRelayHandle: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                              }))
+                            }
+                            placeholder={publishSettings.relayHandle || 'alex'}
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                            Fallback Invite Code (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={publishSettings.fallbackRelayInviteCode || ''}
+                            onChange={(e) =>
+                              setPublishSettings((prev) => ({ ...prev, fallbackRelayInviteCode: e.target.value }))
+                            }
+                            placeholder="Optional…"
+                            className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-100"
+                          />
+                        </div>
                       </div>
                     </div>
 

@@ -13,6 +13,7 @@ export interface ActivityPubActorDocument {
   inbox: string;
   outbox: string;
   followers: string;
+  manuallyApprovesFollowers?: boolean;
   icon?: { type: 'Image'; mediaType: string; url: string };
   publicKey: {
     id: string;
@@ -82,10 +83,16 @@ export function buildActivityPubActor(params: {
   avatarUrl?: string;
   rsaPublicKeyPem: string;
   inboxUrl: string;
+  /** Defaults to true when inboxUrl points to a passive ap-mailbox holding queue. */
+  manuallyApprovesFollowers?: boolean;
 }): ActivityPubActorDocument {
   const base = normalizeSiteUrl(params.siteUrl);
   const actorId = buildActorId(base);
   const preferredUsername = params.handle.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'member';
+  const cleanInbox = params.inboxUrl.trim();
+  const isPassiveMailbox = /\/api\/ext\/ap-mailbox\//i.test(cleanInbox);
+  const manuallyApproves =
+    params.manuallyApprovesFollowers !== undefined ? params.manuallyApprovesFollowers : isPassiveMailbox;
   return {
     '@context': [
       'https://www.w3.org/ns/activitystreams',
@@ -97,9 +104,10 @@ export function buildActivityPubActor(params: {
     name: params.displayName.trim() || preferredUsername,
     summary: params.bio.trim(),
     url: base,
-    inbox: params.inboxUrl.trim(),
+    inbox: cleanInbox,
     outbox: `${base}/api/outbox.json`,
     followers: `${base}/api/followers.json`,
+    ...(manuallyApproves ? { manuallyApprovesFollowers: true } : {}),
     ...(params.avatarUrl && /^https?:\/\//i.test(params.avatarUrl)
       ? { icon: { type: 'Image', mediaType: 'image/png', url: params.avatarUrl } }
       : {}),
