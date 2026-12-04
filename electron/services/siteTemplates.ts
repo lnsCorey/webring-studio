@@ -552,7 +552,7 @@ export function renderTemplatePage(ctx: any): string {
       '<p class="text-sm tpl-muted font-semibold mt-0.5">' + friendCount + ' friends' + (profile.tagline ? ' · ' + esc(profile.tagline) : '') + '</p></div>' +
       '<div class="flex flex-wrap gap-2 pb-1">' + addFriend('tpl-btn-solid') + jsonLink + '</div></div>' + tabs('', rendered) + '</div>';
     const introBody =
-      (profile.bio ? '<p class="text-sm mb-2 whitespace-pre-line">' + esc(profile.bio) + '</p>' : '') +
+      (profile.bio ? '<div class="prose-block profile-bio text-sm mb-2">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
       (profile.now && profile.now.text ? '<p class="text-xs mb-2"><strong>Now:</strong> ' + esc(profile.now.text) + '</p>' : '') +
       meta() + interests + '<p class="mt-3">' + didChip + '</p>';
     const intro =
@@ -570,7 +570,7 @@ export function renderTemplatePage(ctx: any): string {
       '<div class="td-body"><div class="wr-site-brand">' + logoImg('') + '<h1 class="text-xl font-extrabold">' + name + '</h1></div>' +
       (handle ? '<p class="text-sm tpl-muted">' + esc(handle) + '</p>' : '') +
       (profile.tagline ? '<p class="text-sm font-semibold mt-1">' + esc(profile.tagline) + '</p>' : '') +
-      (profile.bio ? '<p class="text-sm mt-2 whitespace-pre-line">' + esc(profile.bio) + '</p>' : '') +
+      (profile.bio ? '<div class="prose-block profile-bio text-sm mt-2">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
       (profile.now && profile.now.text ? '<p class="text-xs mt-1.5"><strong>Now:</strong> ' + esc(profile.now.text) + '</p>' : '') + meta() + interests +
       '<div class="mt-3">' + stats([[postCount, 'Posts'], [photoCount, 'Photos'], [friendCount, 'Friends']]) + '</div>' +
       '<div class="flex flex-wrap gap-2 mt-3">' + addFriend('tpl-btn-solid') + jsonLink + '</div><p class="mt-3 text-xs">' + didChip + '</p>' +
@@ -596,7 +596,7 @@ export function renderTemplatePage(ctx: any): string {
       '<div class="px-4 pt-3 pb-3"><h1 class="text-xl font-extrabold">' + name + '</h1>' +
       (handle ? '<p class="tpl-muted text-sm">' + esc(handle) + '</p>' : '') +
       (profile.tagline ? '<p class="mt-1.5 text-sm font-semibold">' + esc(profile.tagline) + '</p>' : '') +
-      (profile.bio ? '<p class="mt-2.5 text-[15px] whitespace-pre-line">' + esc(profile.bio) + '</p>' : '') +
+      (profile.bio ? '<div class="prose-block profile-bio mt-2.5 text-[15px]">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
       meta() + interests +
       '<div class="mt-3 text-sm">' + stats([[friendCount, 'Friends'], [postCount, 'Posts'], [photoCount, 'Photos']]) + '</div>' +
       '<p class="mt-2.5">' + didChip + '</p></div>' + tabs('', main) + '</div>';
@@ -619,7 +619,7 @@ export function renderTemplatePage(ctx: any): string {
       '<div class="mt-3">' + stats([[postCount, 'posts'], [photoCount, 'photos'], [friendCount, 'friends']]) + '</div>' +
       '<p class="font-bold mt-3">' + name + '</p>' +
       (profile.tagline ? '<p class="text-sm tpl-muted">' + esc(profile.tagline) + '</p>' : '') +
-      (profile.bio ? '<p class="text-sm mt-1 whitespace-pre-line">' + esc(profile.bio) + '</p>' : '') +
+      (profile.bio ? '<div class="prose-block profile-bio text-sm mt-1">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
       meta() + interests + '<p class="mt-2.5">' + didChip + '</p></div></div>';
     const highlights = ctx.albums.length
       ? '<div class="ip-highlights" data-region="highlights">' + ctx.albums.map((a: any) => {
@@ -642,7 +642,7 @@ export function renderTemplatePage(ctx: any): string {
     (profile.tagline ? '<p class="text-xs tpl-muted">' + esc(profile.tagline) + '</p>' : '') +
     stats([[friendCount, 'Friends'], [likeCount, 'Likes'], [postCount, 'Posts']]) +
     '<div class="tt-actions-row flex flex-wrap justify-center gap-2">' + addFriend('tpl-btn-solid') + jsonLink + '</div>' +
-    (profile.bio ? '<p class="text-sm max-w-md whitespace-pre-line">' + esc(profile.bio) + '</p>' : '') +
+    (profile.bio ? '<div class="prose-block profile-bio text-sm max-w-md">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
     meta() + interests + '<p class="mt-1">' + didChip + '</p></div>';
   return wrap(
     '<div class="tt-page">' + ctx.webringBars + banner('tt-banner') +

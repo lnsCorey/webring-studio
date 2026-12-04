@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { renderMarkdown } from '../shared/markdown';
 import {
   ChevronLeft,
   ChevronRight,
@@ -419,7 +420,10 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
             <p className="text-sm font-medium text-slate-200">{browsingHub.member.tagline}</p>
           )}
           {browsingHub.member.bio && (
-            <p className="text-xs text-slate-300 leading-relaxed">{browsingHub.member.bio}</p>
+            <div
+              className="studio-prose text-xs text-slate-300 leading-relaxed"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(browsingHub.member.bio) }}
+            />
           )}
           {browsingHub.member.interests?.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

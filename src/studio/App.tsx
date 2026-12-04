@@ -70,7 +70,7 @@ export const GITHUB_TOKEN_GUIDANCE =
 import { formatFingerprint } from '../shared/fingerprint';
 import { friendAvatarSrc, localAvatarDataUri } from '../shared/avatar';
 import { MarkdownField } from './MarkdownField';
-import { renderMarkdown } from '../shared/markdown';
+import { markdownToPlainText, renderMarkdown } from '../shared/markdown';
 import { ProfileImagePicker } from './ProfileImagePicker';
 import { HostedRingPageEditor } from './HostedRingPageEditor';
 import {
@@ -4196,11 +4196,11 @@ export const App: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                     About / Bio
                   </label>
-                  <textarea
-                    rows={3}
+                  <MarkdownField
                     value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-indigo-500 focus:outline-none"
+                    onChange={setBio}
+                    rows={5}
+                    placeholder="Tell visitors about yourself (Markdown supported)..."
                   />
                 </div>
 
@@ -5641,8 +5641,11 @@ export const App: React.FC = () => {
                               {moderationFor(friend.siteUrl) === 'block' && ' · Blocked'}
                             </p>
                             {friend.bio && (
-                              <p className="text-xs text-slate-400 line-clamp-2 mt-1" title={friend.bio}>
-                                {friend.bio}
+                              <p
+                                className="text-xs text-slate-400 line-clamp-2 mt-1"
+                                title={markdownToPlainText(friend.bio)}
+                              >
+                                {markdownToPlainText(friend.bio)}
                               </p>
                             )}
                             <div className="flex flex-wrap gap-1 mt-1.5">
