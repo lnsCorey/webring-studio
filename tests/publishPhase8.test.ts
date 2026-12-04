@@ -13,6 +13,7 @@ import {
   FtpTlsError,
   gitBlobSha,
   GITHUB_BRANCH_BUSY_MESSAGE,
+  githubForbiddenHint,
   HostKeyMismatchError,
   isFtpTlsFailure,
   resolveSshAgent,
@@ -290,6 +291,30 @@ describe('Security Phase 8: GitHub publishing when the branch moves', () => {
     expect(gh.patches).toHaveLength(3);
     for (const patch of gh.patches) expect(patch.force).toBe(false);
     expect(read('electron/services/publisher.ts')).not.toMatch(/force:\s*true/);
+  });
+
+  it('explains a 403 from a token that can read the repo but not write to it', async () => {
+    fakeGitHub(() => undefined);
+    const fake = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) =>
+      new URL(url).pathname.endsWith('/git/blobs')
+        ? new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        : fake(url, init)
+    );
+    const res = await publish();
+    expect(res.success).toBe(false);
+    expect(res.message).toContain('(HTTP 403)');
+    expect(res.message).toContain('Resource not accessible by personal access token');
+    expect(res.message).toContain('Contents: Read and write');
+  });
+
+  it('adds the token hint only for non-rate-limit 403s', () => {
+    expect(githubForbiddenHint('Failed to upload "a" (HTTP 403) — Forbidden', 'o', 'r')).toContain('o/r');
+    expect(githubForbiddenHint('Failed (HTTP 403) — API rate limit exceeded', 'o', 'r')).toBe('');
+    expect(githubForbiddenHint('Failed (HTTP 404) — Not Found', 'o', 'r')).toBe('');
   });
 });
 

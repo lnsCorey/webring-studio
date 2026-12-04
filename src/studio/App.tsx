@@ -1157,6 +1157,7 @@ export const App: React.FC = () => {
   const [changesSinceLastPublish, setChangesSinceLastPublish] = useState(0);
   const [isSyncingFriends, setIsSyncingFriends] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
 
   // Multi-Persona compartmentalization state
   const [activePersonaId, setActivePersonaId] = useState<string>('default');
@@ -1316,6 +1317,7 @@ export const App: React.FC = () => {
   >('manifest');
 
   // GitHub Pages Deploy state
+  const [githubDeployResult, setGithubDeployResult] = useState<{ success: boolean; message: string } | null>(null);
   const [githubCheckResult, setGithubCheckResult] = useState<{
     success: boolean;
     defaultBranch?: string;
@@ -1455,11 +1457,13 @@ export const App: React.FC = () => {
       : undefined;
   const { webringHubs, reload: reloadWebringHubs } = useWebringHubs(webringHubApi, activePersonaId);
 
-  const notify = (msg: string) => {
+  const notify = (msg: string, opts?: { error?: boolean }) => {
+    const isError = opts?.error === true;
     setStatusMessage(msg);
+    setStatusIsError(isError);
     setTimeout(() => {
       setStatusMessage((prev) => (prev === msg ? null : prev));
-    }, 5000);
+    }, isError ? 15000 : 5000);
   };
   // The Sync All message that mentions friends with sync problems; clicking it shows just those
   const [syncProblemsMessage, setSyncProblemsMessage] = useState<string | null>(null);
@@ -3037,7 +3041,7 @@ export const App: React.FC = () => {
     const res = await window.studioApi.exportLocal(undefined, options);
     void refreshSecurityStatus();
     await refreshStudioData();
-    notify(res.message);
+    notify(res.message, { error: !res.success });
   };
 
   const handleRunTestExportPreview = async (openInBrowser = false) => {
@@ -3147,7 +3151,7 @@ export const App: React.FC = () => {
     await refreshStudioData();
     setSftpKeyRefresh((n) => n + 1);
     if (res.hostKeyMismatch) setHostKeyMismatch(res.hostKeyMismatch);
-    notify(res.message);
+    notify(res.message, { error: !res.success });
   };
 
   const handlePublishRemote = async (e?: React.FormEvent) => {
@@ -3208,7 +3212,7 @@ export const App: React.FC = () => {
     try {
       const res = await window.studioApi.checkGithubRepo(publishSettings);
       setGithubCheckResult(res);
-      notify(res.message);
+      notify(res.message, { error: !res.success });
     } finally {
       setGithubChecking(false);
     }
@@ -3221,11 +3225,17 @@ export const App: React.FC = () => {
     if (!options) return;
     notify(`Saved settings & deploying to github.com/${settingsToUse.githubOwner}/${settingsToUse.githubRepo}...`);
     setGithubDeploying(true);
+    setGithubDeployResult(null);
     try {
       const res = await window.studioApi.publishGithub(settingsToUse, options);
+      setGithubDeployResult({ success: res.success, message: res.message });
+      notify(res.message, { error: !res.success });
       void refreshSecurityStatus();
       await refreshStudioData();
-      notify(res.message);
+    } catch (err) {
+      const message = `GitHub Pages deploy failed: ${err instanceof Error ? err.message : String(err)}`;
+      setGithubDeployResult({ success: false, message });
+      notify(message, { error: true });
     } finally {
       setGithubDeploying(false);
     }
@@ -3322,7 +3332,7 @@ export const App: React.FC = () => {
       const res = await window.studioApi.publishRelay(settingsToUse, options);
       void refreshSecurityStatus();
       await refreshStudioData();
-      notify(res.message);
+      notify(res.message, { error: !res.success });
     } finally {
       setRelayDeploying(false);
     }
@@ -4009,12 +4019,25 @@ export const App: React.FC = () => {
                 <span className="truncate max-w-md">{statusMessage}</span>
               </button>
             ) : (
-              statusMessage && (
-                <div className="px-3 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-1.5">
+              statusMessage &&
+              (statusIsError ? (
+                <div
+                  role="alert"
+                  title={statusMessage}
+                  className="px-3 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-1.5"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span className="truncate max-w-md">{statusMessage}</span>
+                </div>
+              ) : (
+                <div
+                  title={statusMessage}
+                  className="px-3 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-1.5"
+                >
                   <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   <span className="truncate max-w-md">{statusMessage}</span>
                 </div>
-              )
+              ))
             )}
             <button
               type="button"
@@ -7463,6 +7486,19 @@ export const App: React.FC = () => {
                         }`}
                       >
                         {githubCheckResult.message}
+                      </div>
+                    )}
+
+                    {githubDeployResult && (
+                      <div
+                        role={githubDeployResult.success ? 'status' : 'alert'}
+                        className={`p-3 rounded-xl text-xs border whitespace-pre-wrap break-words select-text ${
+                          githubDeployResult.success
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                        }`}
+                      >
+                        {githubDeployResult.message}
                       </div>
                     )}
 
