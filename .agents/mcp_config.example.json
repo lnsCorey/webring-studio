@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "webring-studio": {
+      "url": "http://127.0.0.1:63343/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_WEBRING_MCP_TOKEN_FROM_STUDIO"
+      }
+    }
+  }
+}

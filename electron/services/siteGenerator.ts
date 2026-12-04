@@ -647,8 +647,8 @@ export class StaticSiteGenerator {
     .prose-block th { font-weight: 700; background: rgba(148, 163, 184, 0.12); }
     .prose-block hr { border: 0; border-top: 1px solid rgba(148, 163, 184, 0.3); margin: 1rem 0; }
     .album-description { max-width: 48rem; }
-    .post-body > :first-child { margin-top: 0; }
-    .post-body > :last-child { margin-bottom: 0; }
+    .post-body > :first-child, .profile-bio > :first-child { margin-top: 0; }
+    .post-body > :last-child, .profile-bio > :last-child { margin-bottom: 0; }
     .album-description p:first-child, .album-description h2:first-child, .album-description h3:first-child { margin-top: 0.25rem; }
 ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
   </style>
@@ -1450,7 +1450,7 @@ ${AVATAR_PAGE_SCRIPT}
             </div>
           </div>
           \${stackHasBody ? \`<div class="px-5 sm:px-8 pb-6">
-            \${profile.bio ? \`<p class="text-base leading-relaxed max-w-3xl mb-4 whitespace-pre-line">\${esc(profile.bio)}</p>\` : ''}
+            \${profile.bio ? \`<div class="prose-block profile-bio text-base leading-relaxed max-w-3xl mb-4">\${renderMarkdown(profile.bio)}</div>\` : ''}
             \${profile.now && profile.now.text ? \`<p class="text-sm rounded-lg px-3 py-1.5 mb-4 inline-block bg-indigo-500/10 border border-indigo-500/30"><strong>Now:</strong> \${esc(profile.now.text)}</p>\` : ''}
             \${(profile.interests || []).length ? \`<div class="flex flex-wrap gap-2 mb-4">\${(profile.interests || []).map(tag => \`<span class="text-xs px-3 py-1 rounded-full bg-white/10 font-medium">#\${esc(tag)}</span>\`).join('')}</div>\` : ''}
             \${stackHasMeta ? \`<div class="flex flex-wrap gap-4 text-xs opacity-80 pt-3 border-t border-white/10">

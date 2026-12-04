@@ -3534,6 +3534,26 @@ describe('Site Design (look & feel, page layout)', () => {
       db.close();
     });
 
+    it('renders profile bio as safe Markdown across classic and social-style templates', async () => {
+      const mdBio =
+        'Hello **world** with [a link](https://example.org) and [bad](javascript:alert(1))\n\n- item one\n- <img src=x onerror=alert(1)>';
+      const themes: ProfileTheme[] = ['neo-webring', 'facepace', 'tweetdeck', 'xtraspecial', 'instapick', 'tiktalk'];
+      for (const theme of themes) {
+        const db = setUp(`bio-md-${theme}.sqlite`, theme);
+        db.updateProfile({ bio: mdBio });
+        const page = await renderPage(
+          new StaticSiteGenerator(db).buildStandaloneProfileHtml(db.buildSignedSiteBundle())
+        );
+        expect(page.html).toContain('prose-block profile-bio');
+        expect(page.html).toContain('<strong>world</strong>');
+        expect(page.html).toContain('<a href="https://example.org" target="_blank" rel="noopener noreferrer">a link</a>');
+        expect(page.html).toContain('<ul><li>item one</li><li>&lt;img src=x onerror=alert(1)&gt;</li></ul>');
+        expect(page.html).not.toContain('javascript:alert');
+        expect(page.html).not.toContain('<img src=x');
+        db.close();
+      }
+    });
+
     it('falls back to Neo-Webring for an unknown theme, on the page and in a friend’s profile', async () => {
       const db = setUp('unknown.sqlite', 'tiktalk');
       const bundle = db.buildSignedSiteBundle();
