@@ -328,6 +328,19 @@ function pagesSettingsNote(owner: string, repo: string, branch: string, status: 
   );
 }
 
+/**
+ * A non-rate-limit 403 from GitHub almost always means the token's own permissions are too narrow.
+ * (The repo's `permissions.push` reflects the user, not a fine-grained token, so the pre-check can pass.)
+ */
+export function githubForbiddenHint(errMsg: string, owner: string, repo: string): string {
+  if (!/\(HTTP 403\)/.test(errMsg) || /rate limit/i.test(errMsg)) return '';
+  return (
+    ` The access token can't write to ${owner}/${repo}. Use a fine-grained token limited to this repository ` +
+    `with "Contents: Read and write" (and "Pages: Read and write" to auto-enable Pages); if the token was ` +
+    `created before the repo existed, add the repo to its repository access. Then save your settings again.`
+  );
+}
+
 export interface GitHubUser {
   login: string;
   name?: string;
@@ -856,12 +869,13 @@ export class SitePublisher {
         message: `Pushed to ${owner}/${repo}@${branch}: ${toUpload.length} uploaded, ${files.size - toUpload.length} unchanged${toRemove.length ? `, ${toRemove.length} removed` : ''}.${pagesNote}${missingNote(genResult.missingMedia)}`,
       };
     } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       return {
         success: false,
         mode: 'github-pages',
         destination: `${owner}/${repo}`,
         filesPublished: 0,
-        message: `GitHub Pages deploy failed: ${err instanceof Error ? err.message : String(err)}`,
+        message: `GitHub Pages deploy failed: ${errMsg}${githubForbiddenHint(errMsg, owner, repo)}`,
       };
     }
   }
