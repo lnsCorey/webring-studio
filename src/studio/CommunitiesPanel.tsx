@@ -748,6 +748,15 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                           Groups ↗
                         </button>
                       )}
+                      {hasExt('library') && (
+                        <button
+                          type="button"
+                          onClick={() => onLaunchHub(c.url, '/ext/library/')}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/30 text-indigo-200 text-xs font-semibold"
+                        >
+                          Library ↗
+                        </button>
+                      )}
                       {hasExt('news') && (
                         <button
                           type="button"

@@ -272,6 +272,16 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:record-key-backup', patch),
   getFeedRanking: () => ipcRenderer.invoke('studio:get-feed-ranking'),
   setFeedRanking: (config: Record<string, unknown>) => ipcRenderer.invoke('studio:set-feed-ranking', config),
+  getMemoryStats: () => ipcRenderer.invoke('studio:memory-stats'),
+  searchMemory: (opts?: Record<string, unknown>) => ipcRenderer.invoke('studio:memory-search', opts),
+  recallMemoryContext: (opts?: { topic?: string; person?: string; maxItems?: number }) =>
+    ipcRenderer.invoke('studio:memory-recall', opts),
+  listMemoryNotes: (opts?: Record<string, unknown>) => ipcRenderer.invoke('studio:memory-notes-list', opts),
+  createMemoryNote: (input: Record<string, unknown>) => ipcRenderer.invoke('studio:memory-notes-create', input),
+  updateMemoryNote: (id: string, updates: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:memory-notes-update', id, updates),
+  deleteMemoryNote: (id: string) => ipcRenderer.invoke('studio:memory-notes-delete', id),
+  promoteMemoryNote: (id: string) => ipcRenderer.invoke('studio:memory-notes-promote', id),
   getSocialRecoveryState: () => ipcRenderer.invoke('studio:recovery-get-state'),
   setSocialRecoveryPolicy: (threshold: number, guardianSiteUrls: string[]) =>
     ipcRenderer.invoke('studio:recovery-set-policy', threshold, guardianSiteUrls),

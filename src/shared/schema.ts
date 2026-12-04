@@ -952,6 +952,9 @@ export interface PersonaSummary {
   dbFileName: string;
   mediaDirName: string;
   createdAt: string;
+  /** Optional persona role classification for human-orchestrated local agent workspaces. */
+  kind?: 'human' | 'agent';
+  agentRole?: string;
   stats?: {
     photoCount: number;
     itemCount: number;
@@ -968,6 +971,8 @@ export interface CreatePersonaInput {
   bio?: string;
   avatarUrl?: string;
   theme?: ProfileTheme;
+  kind?: 'human' | 'agent';
+  agentRole?: string;
 }
 
 // ============================================================================

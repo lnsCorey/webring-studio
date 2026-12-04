@@ -90,6 +90,13 @@ import {
   CommunityLookupView,
   CommunityMemberViewItem,
 } from './CommunitiesPanel';
+import {
+  MemoryCorpusView,
+  MemoryNoteView,
+  MemoryPanel,
+  MemorySearchResultView,
+  MemoryStatsView,
+} from './MemoryPanel';
 import { WebringShareBlock } from './QrCodeSvg';
 import { KeyBackupStatusView, SetupApi, SetupHealthCard, SetupWizard } from './SetupWizard';
 import {
@@ -158,6 +165,7 @@ interface PublishSettingsState {
   stripRelationshipTags?: boolean;
   publishEndorsements?: boolean;
   redactItemSourceAuthors?: boolean;
+  publishLlmsTxt?: boolean;
   commentProvider?: 'none' | 'giscus' | 'utterances';
   giscusRepo?: string;
   giscusRepoId?: string;
@@ -186,9 +194,9 @@ interface PublishSettingsState {
   fallbackRelayUrl?: string;
   fallbackRelayHandle?: string;
   fallbackRelayInviteCode?: string;
-  deployMethod?: 'github' | 'remote' | 'relay';
+  deployMethod?: 'github' | 'remote' | 'relay' | 'local';
   lastDeployedTarget?: {
-    method: 'github' | 'remote' | 'relay';
+    method: 'github' | 'remote' | 'relay' | 'local';
     siteUrl: string;
     label: string;
     publishedAt: string;
@@ -987,6 +995,18 @@ declare global {
       }) => Promise<KeyBackupStatusView>;
       getFeedRanking?: () => Promise<Record<string, unknown> | null>;
       setFeedRanking?: (config: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      getMemoryStats?: () => Promise<MemoryStatsView>;
+      searchMemory?: (opts?: {
+        query?: string;
+        corpora?: MemoryCorpusView[];
+        tag?: string;
+        limit?: number;
+      }) => Promise<MemorySearchResultView[]>;
+      listMemoryNotes?: (opts?: Record<string, unknown>) => Promise<MemoryNoteView[]>;
+      createMemoryNote?: (input: Record<string, unknown>) => Promise<MemoryNoteView>;
+      updateMemoryNote?: (id: string, updates: Record<string, unknown>) => Promise<MemoryNoteView | undefined>;
+      deleteMemoryNote?: (id: string) => Promise<boolean>;
+      promoteMemoryNote?: (id: string) => Promise<SharedItem>;
     };
   }
 }
@@ -997,6 +1017,7 @@ type StudioTab =
   | 'items'
   | 'friends'
   | 'communities'
+  | 'memory'
   | 'feed'
   | 'preview'
   | 'schemas'
@@ -1055,7 +1076,13 @@ export const App: React.FC = () => {
     setOpenSidebarSections((prev) => ({ ...prev, [section]: !prev[section] }));
   useEffect(() => {
     const section: SidebarSectionId =
-      activeTab === 'feed' || activeTab === 'profile' || activeTab === 'albums' || activeTab === 'items' || activeTab === 'friends' || activeTab === 'communities'
+      activeTab === 'feed' ||
+      activeTab === 'profile' ||
+      activeTab === 'albums' ||
+      activeTab === 'items' ||
+      activeTab === 'friends' ||
+      activeTab === 'communities' ||
+      activeTab === 'memory'
         ? 'social'
         : activeTab === 'help'
           ? 'help'
@@ -3619,6 +3646,11 @@ export const App: React.FC = () => {
       icon: <Globe className="w-4 h-4 shrink-0" />,
       badge: webringHubs.length,
     },
+    {
+      id: 'memory',
+      label: 'Memory & Notes',
+      icon: <BookOpen className="w-4 h-4 shrink-0" />,
+    },
   ];
   const siteNavItems: NavItem[] = [
     { id: 'preview', label: 'Site Design', icon: <Compass className="w-4 h-4 shrink-0" /> },
@@ -4726,6 +4758,27 @@ export const App: React.FC = () => {
                         Strips <code>targetAuthorUrl</code>, <code>targetAuthorName</code>, and{' '}
                         <code>viaUrl</code> from exported items so shared links do not reveal which
                         friend you discovered them from.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer md:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(publishSettings.publishLlmsTxt)}
+                      onChange={(e) =>
+                        handleUpdatePrivacySetting({ publishLlmsTxt: e.target.checked })
+                      }
+                      className="mt-0.5 accent-indigo-500"
+                    />
+                    <div>
+                      <span className="font-semibold text-slate-200 block">
+                        Publish <code>/llms.txt</code> (AI-Readable Public Knowledge Index)
+                      </span>
+                      <span className="text-slate-400">
+                        Emits a static, zero-JS <code>llms.txt</code> at your site root listing your
+                        public profile, signed JSON endpoints, and recent public posts. Private
+                        memory notes, saved bookmarks, and private friends are never included.
                       </span>
                     </div>
                   </label>
@@ -5863,6 +5916,56 @@ export const App: React.FC = () => {
                 setFriendsSubTab('hub-feed');
                 setActiveTab('friends');
               }}
+              onNotify={notify}
+            />
+          )}
+
+          {/* TAB 4C: MEMORY & PRIVATE NOTES (AGENTIC MEMORY ENGINE) */}
+          {activeTab === 'memory' && (
+            <MemoryPanel
+              activePersonaId={activePersonaId}
+              onSearch={async (opts) => {
+                if (!window.studioApi?.searchMemory) return [];
+                return window.studioApi.searchMemory(opts);
+              }}
+              onGetStats={async () => {
+                if (!window.studioApi?.getMemoryStats) {
+                  return {
+                    ownPosts: 0,
+                    privateNotes: 0,
+                    savedBookmarks: 0,
+                    circleFriends: 0,
+                    totalFriends: 0,
+                    verifiedFeedEntries: 0,
+                    communities: 0,
+                    topTags: [],
+                  };
+                }
+                return window.studioApi.getMemoryStats();
+              }}
+              onListNotes={async () => {
+                if (!window.studioApi?.listMemoryNotes) return [];
+                return window.studioApi.listMemoryNotes();
+              }}
+              onCreateNote={async (input) => {
+                if (!window.studioApi?.createMemoryNote) throw new Error('Memory notes unavailable.');
+                return window.studioApi.createMemoryNote(input);
+              }}
+              onUpdateNote={async (id, updates) => {
+                if (!window.studioApi?.updateMemoryNote) throw new Error('Memory notes unavailable.');
+                return window.studioApi.updateMemoryNote(id, updates);
+              }}
+              onDeleteNote={async (id) => {
+                if (!window.studioApi?.deleteMemoryNote) throw new Error('Memory notes unavailable.');
+                return window.studioApi.deleteMemoryNote(id);
+              }}
+              onPromoteNote={async (id) => {
+                if (!window.studioApi?.promoteMemoryNote) throw new Error('Promote note unavailable.');
+                const res = await window.studioApi.promoteMemoryNote(id);
+                await refreshStudioData();
+                return res;
+              }}
+              onOpenExternal={(url) => void window.studioApi?.openExternal(url)}
               onNotify={notify}
             />
           )}
@@ -7160,6 +7263,28 @@ export const App: React.FC = () => {
                       Open Exported Folder
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextSettings: PublishSettingsState = {
+                        ...publishSettings,
+                        deployMethod: 'local',
+                      };
+                      setPublishSettings(nextSettings);
+                      await saveProfile({ publishSettings: nextSettings });
+                      await refreshStudioData();
+                      notify('Set Local Folder as primary publish destination (Agent Workspace mode).');
+                    }}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                      publishSettings.deployMethod === 'local'
+                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                        : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {publishSettings.deployMethod === 'local'
+                      ? '✓ Primary Publish Target (Local Workspace)'
+                      : 'Use as Primary Publish Target'}
+                  </button>
                 </div>
               </div>
               )}

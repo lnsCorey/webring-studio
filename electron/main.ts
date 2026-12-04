@@ -1962,6 +1962,45 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:set-feed-ranking', (_e, config: Record<string, unknown>) =>
     personaManager.getActiveContext().db.setFeedRankingConfig(config || {})
   );
+  // Phase L2: Local Agentic Memory & Private Notes
+  ipcMain.handle('studio:memory-stats', () =>
+    personaManager.getActiveContext().db.getMemoryStats()
+  );
+  ipcMain.handle('studio:memory-search', (_e, opts?: Record<string, unknown>) =>
+    personaManager.getActiveContext().db.searchMemory((opts || {}) as Parameters<typeof personaManager.getActiveContext extends () => { db: infer D } ? D extends { searchMemory: infer F } ? F : never : never>[0])
+  );
+  ipcMain.handle('studio:memory-recall', (_e, opts?: { topic?: string; person?: string; maxItems?: number }) =>
+    personaManager.getActiveContext().db.recallMemoryContext(opts || {})
+  );
+  ipcMain.handle('studio:memory-notes-list', (_e, opts?: Record<string, unknown>) =>
+    personaManager.getActiveContext().db.listMemoryNotes((opts || {}) as {
+      query?: string;
+      tag?: string;
+      pinnedOnly?: boolean;
+      authorKind?: 'human' | 'agent';
+      limit?: number;
+    })
+  );
+  ipcMain.handle('studio:memory-notes-create', (_e, input: Record<string, unknown>) =>
+    personaManager.getActiveContext().db.createMemoryNote({
+      title: String(input?.title || ''),
+      content: input?.content !== undefined ? String(input.content) : '',
+      tags: Array.isArray(input?.tags) ? input.tags.map(String) : [],
+      sourceUrl: input?.sourceUrl !== undefined ? String(input.sourceUrl) : undefined,
+      relatedDid: input?.relatedDid !== undefined ? String(input.relatedDid) : undefined,
+      authorKind: input?.authorKind === 'agent' ? 'agent' : 'human',
+      pinned: Boolean(input?.pinned),
+    })
+  );
+  ipcMain.handle('studio:memory-notes-update', (_e, id: string, updates: Record<string, unknown>) =>
+    personaManager.getActiveContext().db.updateMemoryNote(String(id || ''), updates || {})
+  );
+  ipcMain.handle('studio:memory-notes-delete', (_e, id: string) =>
+    personaManager.getActiveContext().db.deleteMemoryNote(String(id || ''))
+  );
+  ipcMain.handle('studio:memory-notes-promote', (_e, id: string) =>
+    personaManager.getActiveContext().db.promoteMemoryNoteToPost(String(id || ''))
+  );
   // Phase C: M-of-N Social Recovery
   ipcMain.handle('studio:recovery-get-state', () => {
     const ctx = personaManager.getActiveContext();
