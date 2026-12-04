@@ -122,8 +122,8 @@ function HowItWorksDiagram() {
           <Laptop className="w-4 h-4" /> On your computer
         </div>
         <p className="text-slate-400 leading-relaxed">
-          Webring Studio keeps your posts, photos, friends and your private signing key in a local database. Only you
-          can see it.
+          Webring Studio keeps your posts, photos, private memory notes, friends, and signing key in a local database.
+          You own your memory — and can share it selectively with AI agents over local MCP.
         </p>
       </div>
       <div className="flex sm:flex-col items-center justify-center gap-1 text-slate-500">

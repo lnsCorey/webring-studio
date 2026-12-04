@@ -46,6 +46,7 @@ export const KNOWN_WEBRING_HUB_EXTENSIONS: Record<string, number> = {
   'key-witness': 1,
   'webhook-sync': 1,
   webring: 1,
+  library: 1,
 };
 
 export type WebringHubRequester = (
@@ -1092,5 +1093,92 @@ export class WebringHubService {
       total: Number(data.total || 0),
       members: Array.isArray(data.members) ? data.members : [],
     };
+  }
+
+  // ==================== Phase A4: Hub Community Library Client ====================
+
+  public async listCommunityLibrary(
+    rawUrl: string,
+    opts: { q?: string; category?: string; tag?: string; pinned?: boolean; limit?: number } = {}
+  ): Promise<{ hubTitle: string; total: number; docs: Array<Record<string, unknown>> }> {
+    const hubUrl = normalizeWebringHubUrl(rawUrl);
+    const params = new URLSearchParams();
+    if (opts.q?.trim()) params.set('q', opts.q.trim());
+    if (opts.category?.trim()) params.set('category', opts.category.trim());
+    if (opts.tag?.trim()) params.set('tag', opts.tag.trim());
+    if (opts.pinned) params.set('pinned', '1');
+    if (opts.limit) params.set('limit', String(Math.min(100, Math.max(1, Math.floor(opts.limit)))));
+    const qs = params.toString();
+    const res = await this.request(`${hubUrl}/api/ext/library/v1/docs${qs ? `?${qs}` : ''}`, { method: 'GET' });
+    const data = res.json as { hubTitle?: string; total?: number; docs?: Array<Record<string, unknown>> } | undefined;
+    if (res.status !== 200 || !data) {
+      throw new Error(errorMessage(res, `Could not load Community Library from ${hubUrl}`));
+    }
+    return {
+      hubTitle: str(data.hubTitle, 160) || hubUrl,
+      total: Number(data.total || 0),
+      docs: Array.isArray(data.docs) ? data.docs : [],
+    };
+  }
+
+  public async readCommunityLibraryDoc(rawUrl: string, docId: string): Promise<Record<string, unknown>> {
+    const hubUrl = normalizeWebringHubUrl(rawUrl);
+    const res = await this.request(`${hubUrl}/api/ext/library/v1/docs/${encodeURIComponent(docId.trim())}`, {
+      method: 'GET',
+    });
+    const data = res.json as { doc?: Record<string, unknown> } | undefined;
+    if (res.status !== 200 || !data?.doc) {
+      throw new Error(errorMessage(res, `Could not read library document "${docId}" from ${hubUrl}`));
+    }
+    return data.doc;
+  }
+
+  public async publishCommunityLibraryDoc(
+    rawUrl: string,
+    input: {
+      id?: string;
+      slug?: string;
+      title: string;
+      contentMd: string;
+      category?: 'brief' | 'spec' | 'runbook' | 'decision' | 'reference';
+      tags?: string[];
+      pinned?: boolean;
+    }
+  ): Promise<Record<string, unknown>> {
+    const hubUrl = normalizeWebringHubUrl(rawUrl);
+    const profile = this.db.getProfile();
+    const did = siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl));
+    const { privateKeyPem } = this.db.getKeys();
+    const timestamp = this.now().toISOString();
+    const title = String(input.title || '').trim();
+    const category = (input.category || 'reference').toLowerCase();
+    const signable = {
+      action: 'library-publish',
+      did,
+      title,
+      category,
+      timestamp,
+    };
+    const signature = signWebringHubPayload(signable, privateKeyPem);
+    const res = await this.request(`${hubUrl}/api/ext/library/v1/docs`, {
+      method: 'POST',
+      body: {
+        ...(input.id ? { id: input.id } : {}),
+        ...(input.slug ? { slug: input.slug } : {}),
+        title,
+        contentMd: input.contentMd,
+        category,
+        tags: Array.isArray(input.tags) ? input.tags : [],
+        pinned: Boolean(input.pinned),
+        did,
+        timestamp,
+        signature,
+      },
+    });
+    const data = res.json as { doc?: Record<string, unknown> } | undefined;
+    if ((res.status !== 200 && res.status !== 201) || !data?.doc) {
+      throw new Error(errorMessage(res, `Could not publish library document to ${hubUrl}`));
+    }
+    return data.doc;
   }
 }

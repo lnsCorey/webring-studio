@@ -323,7 +323,7 @@ export interface SftpHostKeyMismatch {
   at: string;
 }
 
-export type DeployMethod = 'github' | 'remote' | 'relay';
+export type DeployMethod = 'github' | 'remote' | 'relay' | 'local';
 
 export interface LastDeployedTarget {
   method: DeployMethod;
@@ -334,22 +334,25 @@ export interface LastDeployedTarget {
 
 /**
  * Resolves the active Deploy Site method for a persona.
- * Defaults to `'github'`, except for existing personas that already have an SFTP/FTP host
- * or a Community Relay configured without a GitHub Pages repo.
+ * Defaults to `'github'`, except for existing personas that already have an SFTP/FTP host,
+ * a Community Relay, or a Local Folder workspace explicitly configured.
  */
 export function resolveDeployMethod(settings?: Partial<PublishSettings> | null): DeployMethod {
   if (
     settings?.deployMethod === 'github' ||
     settings?.deployMethod === 'remote' ||
-    settings?.deployMethod === 'relay'
+    settings?.deployMethod === 'relay' ||
+    settings?.deployMethod === 'local'
   ) {
     return settings.deployMethod;
   }
   const hasRemote = Boolean(settings?.host?.trim());
   const hasGithub = Boolean(settings?.githubOwner?.trim() || settings?.githubRepo?.trim());
   const hasRelay = Boolean(settings?.relayUrl?.trim() && settings?.relayHandle?.trim());
+  const hasLocal = Boolean(settings?.exportPath?.trim());
   if (hasRelay && !hasGithub && !hasRemote) return 'relay';
   if (hasRemote && !hasGithub) return 'remote';
+  if (hasLocal && !hasGithub && !hasRemote && !hasRelay) return 'local';
   return 'github';
 }
 
@@ -388,6 +391,8 @@ export interface PublishSettings {
   publishEndorsements?: boolean;
   publishWebringHub?: boolean;
   redactItemSourceAuthors?: boolean;
+  /** Opt-in: emit a static, zero-JS /llms.txt public knowledge index at the site root. */
+  publishLlmsTxt?: boolean;
   commentProvider?: 'none' | 'giscus' | 'utterances';
   giscusRepo?: string;
   giscusRepoId?: string;
@@ -504,6 +509,69 @@ export interface PrimaryRelayHealth {
   lastError?: string;
   /** True only after >=3 consecutive failures spanning >=30 minutes (hysteresis anti-flap guard). */
   degraded: boolean;
+}
+
+export interface MemoryNoteRecord {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+  sourceUrl?: string;
+  relatedDid?: string;
+  authorKind: 'human' | 'agent';
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MemoryCorpus = 'own' | 'notes' | 'saved' | 'circle' | 'friends' | 'people';
+
+export interface MemorySearchResult {
+  id: string;
+  corpus: MemoryCorpus;
+  provenance:
+    | 'own'
+    | 'private-note'
+    | 'saved-bookmark'
+    | 'verified-circle'
+    | 'verified-friend'
+    | 'relationship';
+  verified: boolean;
+  title: string;
+  snippet: string;
+  tags: string[];
+  canonicalUrl?: string;
+  authorName?: string;
+  authorSiteUrl?: string;
+  createdAt: string;
+  score: number;
+}
+
+export interface MemoryContextPack {
+  query: string;
+  generatedAt: string;
+  identity: {
+    displayName: string;
+    did: string;
+    siteUrl: string;
+    nowText?: string;
+  };
+  stats: {
+    totalMatches: number;
+    byCorpus: Record<string, number>;
+  };
+  items: MemorySearchResult[];
+}
+
+export interface MemoryStats {
+  ownPosts: number;
+  privateNotes: number;
+  savedBookmarks: number;
+  circleFriends: number;
+  totalFriends: number;
+  verifiedFeedEntries: number;
+  communities: number;
+  topTags: Array<{ tag: string; count: number }>;
 }
 
 export interface ActivityPubFederationSettings {
@@ -1760,6 +1828,28 @@ export class StudioDatabase {
           }
         },
       },
+      {
+        // Phase L2 Local-only private memory notes (never published; included in .webring-vault).
+        version: 12,
+        name: 'memory_notes',
+        up: () => {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS memory_notes (
+              id TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              content TEXT NOT NULL DEFAULT '',
+              tags_json TEXT NOT NULL DEFAULT '[]',
+              source_url TEXT,
+              related_did TEXT,
+              author_kind TEXT NOT NULL DEFAULT 'human',
+              pinned INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_memory_notes_updated ON memory_notes(pinned DESC, updated_at DESC);
+          `);
+        },
+      },
     ];
   }
 
@@ -2743,6 +2833,406 @@ export class StudioDatabase {
         "INSERT INTO local_settings (key, value) VALUES ('friendMirrorUrlsJson', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
       )
       .run(JSON.stringify(map));
+  }
+
+  // ==================== Phase L2: Local Agentic Memory & Private Notes ====================
+
+  private rowToMemoryNote(row: Record<string, unknown>): MemoryNoteRecord {
+    let tags: string[] = [];
+    try {
+      const parsed = JSON.parse(String(row.tags_json || '[]'));
+      if (Array.isArray(parsed)) tags = parsed.map((t) => String(t).trim()).filter(Boolean);
+    } catch {
+      tags = [];
+    }
+    return {
+      id: String(row.id),
+      title: String(row.title || ''),
+      content: String(row.content || ''),
+      tags,
+      ...(row.source_url ? { sourceUrl: String(row.source_url) } : {}),
+      ...(row.related_did ? { relatedDid: String(row.related_did) } : {}),
+      authorKind: row.author_kind === 'agent' ? 'agent' : 'human',
+      pinned: Boolean(row.pinned),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  public listMemoryNotes(
+    opts: { query?: string; tag?: string; pinnedOnly?: boolean; authorKind?: 'human' | 'agent'; limit?: number } = {}
+  ): MemoryNoteRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM memory_notes ORDER BY pinned DESC, updated_at DESC')
+      .all() as Array<Record<string, unknown>>;
+    const q = (opts.query || '').trim().toLowerCase();
+    const tag = (opts.tag || '').trim().toLowerCase();
+    const limit = Math.min(Math.max(1, Math.floor(opts.limit || 200)), 500);
+    return rows
+      .map((r) => this.rowToMemoryNote(r))
+      .filter((n) => {
+        if (opts.pinnedOnly && !n.pinned) return false;
+        if (opts.authorKind && n.authorKind !== opts.authorKind) return false;
+        if (tag && !n.tags.some((t) => t.toLowerCase() === tag)) return false;
+        if (q) {
+          const hay = `${n.title}\n${n.content}\n${n.tags.join(' ')}\n${n.sourceUrl || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .slice(0, limit);
+  }
+
+  public createMemoryNote(input: {
+    title: string;
+    content?: string;
+    tags?: string[];
+    sourceUrl?: string;
+    relatedDid?: string;
+    authorKind?: 'human' | 'agent';
+    pinned?: boolean;
+  }): MemoryNoteRecord {
+    const title = String(input.title || '').trim().slice(0, 200);
+    if (!title) throw new Error('Memory note title is required.');
+    const content = String(input.content || '').slice(0, 50_000);
+    const tags = Array.from(
+      new Set((input.tags || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))
+    ).slice(0, 24);
+    const sourceUrl = input.sourceUrl ? String(input.sourceUrl).trim().slice(0, 500) : null;
+    const relatedDid = input.relatedDid ? String(input.relatedDid).trim().slice(0, 255) : null;
+    const authorKind = input.authorKind === 'agent' ? 'agent' : 'human';
+    const pinned = input.pinned ? 1 : 0;
+    const id = `note-${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO memory_notes (id, title, content, tags_json, source_url, related_did, author_kind, pinned, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(id, title, content, JSON.stringify(tags), sourceUrl, relatedDid, authorKind, pinned, now, now);
+    const row = this.db.prepare('SELECT * FROM memory_notes WHERE id = ?').get(id) as Record<string, unknown>;
+    return this.rowToMemoryNote(row);
+  }
+
+  public updateMemoryNote(
+    id: string,
+    updates: {
+      title?: string;
+      content?: string;
+      tags?: string[];
+      sourceUrl?: string | null;
+      relatedDid?: string | null;
+      pinned?: boolean;
+    }
+  ): MemoryNoteRecord | undefined {
+    const existing = this.db.prepare('SELECT * FROM memory_notes WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) return undefined;
+    const cur = this.rowToMemoryNote(existing);
+    const title = updates.title !== undefined ? String(updates.title).trim().slice(0, 200) || cur.title : cur.title;
+    const content = updates.content !== undefined ? String(updates.content).slice(0, 50_000) : cur.content;
+    const tags =
+      updates.tags !== undefined
+        ? Array.from(new Set(updates.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))).slice(0, 24)
+        : cur.tags;
+    const sourceUrl =
+      updates.sourceUrl === null
+        ? null
+        : updates.sourceUrl !== undefined
+          ? String(updates.sourceUrl).trim().slice(0, 500) || null
+          : cur.sourceUrl || null;
+    const relatedDid =
+      updates.relatedDid === null
+        ? null
+        : updates.relatedDid !== undefined
+          ? String(updates.relatedDid).trim().slice(0, 255) || null
+          : cur.relatedDid || null;
+    const pinned = updates.pinned !== undefined ? (updates.pinned ? 1 : 0) : cur.pinned ? 1 : 0;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE memory_notes
+         SET title = ?, content = ?, tags_json = ?, source_url = ?, related_did = ?, pinned = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(title, content, JSON.stringify(tags), sourceUrl, relatedDid, pinned, now, id);
+    const row = this.db.prepare('SELECT * FROM memory_notes WHERE id = ?').get(id) as Record<string, unknown>;
+    return this.rowToMemoryNote(row);
+  }
+
+  public deleteMemoryNote(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM memory_notes WHERE id = ?').run(id) as { changes?: number };
+    return Number(res?.changes || 0) > 0;
+  }
+
+  public promoteMemoryNoteToPost(id: string): SharedItem {
+    const row = this.db.prepare('SELECT * FROM memory_notes WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) throw new Error(`Memory note not found: ${id}`);
+    const note = this.rowToMemoryNote(row);
+    return this.createItem({
+      type: 'post',
+      title: note.title,
+      commentary: note.content,
+      tags: note.tags,
+      category: 'status',
+    });
+  }
+
+  public searchMemory(opts: {
+    query?: string;
+    corpora?: MemoryCorpus[];
+    tag?: string;
+    authorSiteUrl?: string;
+    since?: string;
+    limit?: number;
+  } = {}): MemorySearchResult[] {
+    const corpora = new Set<MemoryCorpus>(
+      opts.corpora && opts.corpora.length ? opts.corpora : ['own', 'notes', 'saved', 'circle', 'friends', 'people']
+    );
+    const rawQuery = (opts.query || '').trim().toLowerCase();
+    const tokens = rawQuery.split(/\s+/).filter((t) => t.length >= 2);
+    const tagFilter = (opts.tag || '').trim().toLowerCase();
+    const authorFilter = opts.authorSiteUrl ? normalizeSiteUrl(opts.authorSiteUrl).toLowerCase() : '';
+    const sinceMs = opts.since ? Date.parse(opts.since) : NaN;
+    const limit = Math.min(Math.max(1, Math.floor(opts.limit || 30)), 100);
+
+    const scoreMatch = (title: string, body: string, tags: string[], createdAt: string, pinnedBonus = 0): number => {
+      const tLow = title.toLowerCase();
+      const bLow = body.toLowerCase();
+      const tagLow = tags.map((t) => t.toLowerCase());
+      if (tagFilter && !tagLow.includes(tagFilter)) return -1;
+      if (Number.isFinite(sinceMs)) {
+        const ms = Date.parse(createdAt);
+        if (Number.isFinite(ms) && ms < sinceMs) return -1;
+      }
+      if (!rawQuery) {
+        const ageDays = Math.max(0, (Date.now() - (Date.parse(createdAt) || 0)) / 86_400_000);
+        return 10 + pinnedBonus + Math.max(0, 5 - ageDays / 30);
+      }
+      let score = pinnedBonus;
+      if (tLow.includes(rawQuery)) score += 12;
+      if (tagLow.some((t) => t === rawQuery)) score += 10;
+      if (bLow.includes(rawQuery)) score += 6;
+      let matchedTokens = 0;
+      for (const tok of tokens) {
+        if (tLow.includes(tok)) {
+          score += 4;
+          matchedTokens++;
+        } else if (tagLow.some((t) => t.includes(tok))) {
+          score += 3;
+          matchedTokens++;
+        } else if (bLow.includes(tok)) {
+          score += 2;
+          matchedTokens++;
+        }
+      }
+      if (score <= pinnedBonus || (tokens.length > 1 && matchedTokens === 0)) return -1;
+      return Math.round(score * 100) / 100;
+    };
+
+    const makeSnippet = (text: string): string => {
+      const plain = markdownToPlainText(text || '').replace(/\s+/g, ' ').trim();
+      return plain.length > 260 ? `${plain.slice(0, 257)}…` : plain;
+    };
+
+    const profile = this.getProfile();
+    const mySiteUrl = normalizeSiteUrl(profile.siteUrl);
+    const friends = this.getFriends();
+    const circleUrls = new Set(friends.filter((f) => f.inCircle).map((f) => normalizeSiteUrl(f.siteUrl)));
+    const results: MemorySearchResult[] = [];
+
+    if (corpora.has('own') && (!authorFilter || authorFilter === mySiteUrl.toLowerCase())) {
+      for (const item of this.getItems()) {
+        const score = scoreMatch(item.title, item.commentary || '', item.tags || [], item.createdAt, 1);
+        if (score < 0) continue;
+        results.push({
+          id: item.id,
+          corpus: 'own',
+          provenance: 'own',
+          verified: true,
+          title: item.title,
+          snippet: makeSnippet(item.commentary || item.title),
+          tags: item.tags || [],
+          canonicalUrl: item.canonicalUrl,
+          authorName: profile.displayName,
+          authorSiteUrl: mySiteUrl,
+          createdAt: item.createdAt,
+          score,
+        });
+      }
+    }
+
+    if (corpora.has('notes') && !authorFilter) {
+      for (const note of this.listMemoryNotes({ limit: 500 })) {
+        const score = scoreMatch(note.title, note.content, note.tags, note.updatedAt, note.pinned ? 3 : 0.5);
+        if (score < 0) continue;
+        results.push({
+          id: note.id,
+          corpus: 'notes',
+          provenance: 'private-note',
+          verified: true,
+          title: note.title,
+          snippet: makeSnippet(note.content || note.title),
+          tags: note.tags,
+          ...(note.sourceUrl ? { canonicalUrl: note.sourceUrl } : {}),
+          authorName: note.authorKind === 'agent' ? 'AI Agent (local note)' : profile.displayName,
+          createdAt: note.updatedAt,
+          score,
+        });
+      }
+    }
+
+    if (corpora.has('saved')) {
+      for (const saved of this.getSavedPosts()) {
+        if (authorFilter && normalizeSiteUrl(saved.friendSiteUrl || '').toLowerCase() !== authorFilter) continue;
+        const body = `${saved.note || ''}\n${saved.commentary || ''}`;
+        const score = scoreMatch(saved.title, body, saved.tags || [], saved.savedAt, 1.5);
+        if (score < 0) continue;
+        results.push({
+          id: saved.id,
+          corpus: 'saved',
+          provenance: 'saved-bookmark',
+          verified: true,
+          title: saved.title,
+          snippet: makeSnippet(saved.note ? `Note: ${saved.note} — ${saved.commentary}` : saved.commentary || saved.title),
+          tags: saved.tags || [],
+          canonicalUrl: saved.canonicalUrl,
+          authorName: saved.friendName || undefined,
+          authorSiteUrl: saved.friendSiteUrl || undefined,
+          createdAt: saved.savedAt,
+          score,
+        });
+      }
+    }
+
+    if (corpora.has('circle') || corpora.has('friends')) {
+      for (const entry of this.getNetworkFeed().slice(0, 300)) {
+        const normAuthor = normalizeSiteUrl(entry.friendSiteUrl);
+        if (authorFilter && normAuthor.toLowerCase() !== authorFilter) continue;
+        const inCircle = circleUrls.has(normAuthor);
+        if (inCircle && !corpora.has('circle') && !corpora.has('friends')) continue;
+        if (!inCircle && !corpora.has('friends')) continue;
+        const score = scoreMatch(entry.title, entry.commentary || '', entry.tags || [], entry.createdAt, inCircle ? 1.5 : 0);
+        if (score < 0) continue;
+        results.push({
+          id: entry.id,
+          corpus: inCircle ? 'circle' : 'friends',
+          provenance: inCircle ? 'verified-circle' : 'verified-friend',
+          verified: true,
+          title: entry.title,
+          snippet: makeSnippet(entry.commentary || entry.title),
+          tags: entry.tags || [],
+          canonicalUrl: entry.canonicalUrl,
+          authorName: entry.friendName,
+          authorSiteUrl: normAuthor,
+          createdAt: entry.createdAt,
+          score,
+        });
+      }
+    }
+
+    if (corpora.has('people')) {
+      for (const friend of friends) {
+        const normUrl = normalizeSiteUrl(friend.siteUrl);
+        if (authorFilter && normUrl.toLowerCase() !== authorFilter) continue;
+        const body = `${friend.handle || ''} ${friend.bio || ''} ${friend.siteUrl} ${(friend.relationship || []).join(' ')}`;
+        const score = scoreMatch(friend.displayName, body, friend.relationship || [], friend.addedAt, friend.inCircle ? 2 : 0);
+        if (score < 0) continue;
+        results.push({
+          id: friend.id,
+          corpus: 'people',
+          provenance: 'relationship',
+          verified: friend.keyStatus === 'pinned',
+          title: `${friend.displayName}${friend.inCircle ? ' ★ (Your Circle)' : ''}`,
+          snippet: makeSnippet(friend.bio || `${friend.siteUrl} · ${(friend.relationship || []).join(', ')}`),
+          tags: friend.relationship || [],
+          canonicalUrl: normUrl,
+          authorName: friend.displayName,
+          authorSiteUrl: normUrl,
+          createdAt: friend.addedAt,
+          score,
+        });
+      }
+    }
+
+    results.sort((a, b) => b.score - a.score || (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+    return results.slice(0, limit);
+  }
+
+  public recallMemoryContext(opts: { topic?: string; person?: string; maxItems?: number } = {}): MemoryContextPack {
+    const profile = this.getProfile();
+    const maxItems = Math.min(Math.max(1, Math.floor(opts.maxItems || 16)), 50);
+    let authorSiteUrl: string | undefined;
+    if (opts.person) {
+      const pLow = opts.person.trim().toLowerCase();
+      const matchedFriend = this.getFriends().find(
+        (f) =>
+          f.displayName.toLowerCase().includes(pLow) ||
+          (f.handle || '').toLowerCase().includes(pLow) ||
+          f.siteUrl.toLowerCase().includes(pLow)
+      );
+      if (matchedFriend) authorSiteUrl = matchedFriend.siteUrl;
+    }
+    const query = [opts.topic, !authorSiteUrl ? opts.person : ''].filter(Boolean).join(' ').trim();
+    const items = this.searchMemory({ query, authorSiteUrl, limit: maxItems });
+    const byCorpus: Record<string, number> = {};
+    for (const item of items) {
+      byCorpus[item.corpus] = (byCorpus[item.corpus] || 0) + 1;
+    }
+    return {
+      query: query || opts.person || '*',
+      generatedAt: new Date().toISOString(),
+      identity: {
+        displayName: profile.displayName,
+        did: siteUrlToDidWeb(normalizeSiteUrl(profile.siteUrl)),
+        siteUrl: normalizeSiteUrl(profile.siteUrl),
+        ...(profile.now?.text ? { nowText: profile.now.text } : {}),
+      },
+      stats: {
+        totalMatches: items.length,
+        byCorpus,
+      },
+      items,
+    };
+  }
+
+  public getMemoryStats(): MemoryStats {
+    const items = this.getItems();
+    const notes = this.listMemoryNotes({ limit: 500 });
+    const saved = this.getSavedPosts();
+    const friends = this.getFriends();
+    const feedCountRow = this.db.prepare('SELECT COUNT(*) AS cnt FROM network_feed').get() as { cnt: number } | undefined;
+    const hubs = this.getWebringHubs();
+    const tagCounts = new Map<string, number>();
+    for (const item of items) {
+      for (const t of item.tags || []) {
+        const k = t.trim().toLowerCase();
+        if (k) tagCounts.set(k, (tagCounts.get(k) || 0) + 1);
+      }
+    }
+    for (const note of notes) {
+      for (const t of note.tags) {
+        const k = t.trim().toLowerCase();
+        if (k) tagCounts.set(k, (tagCounts.get(k) || 0) + 1);
+      }
+    }
+    const topTags = Array.from(tagCounts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15);
+    return {
+      ownPosts: items.length,
+      privateNotes: notes.length,
+      savedBookmarks: saved.length,
+      circleFriends: friends.filter((f) => f.inCircle).length,
+      totalFriends: friends.length,
+      verifiedFeedEntries: Number(feedCountRow?.cnt || 0),
+      communities: hubs.length,
+      topTags,
+    };
   }
 
   public recordKeyBackup(patch: {

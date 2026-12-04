@@ -156,6 +156,12 @@ export const MCP_TOOL_TIERS: Record<string, McpToolTier> = {
   webring_list_albums: 'read',
   webring_list_friends: 'read',
   webring_list_saved: 'read',
+  webring_search_memory: 'read',
+  webring_recall_context: 'read',
+  webring_list_memory_notes: 'read',
+  webring_get_memory_stats: 'read',
+  webring_hub_library_list: 'read',
+  webring_hub_library_read: 'read',
   webring_get_neighborhood_feed: 'read',
   webring_get_endorsements: 'read',
   webring_list_rings: 'read',
@@ -181,6 +187,10 @@ export const MCP_TOOL_TIERS: Record<string, McpToolTier> = {
   webring_crawl_all_friends: 'local-write',
   webring_save_post: 'local-write',
   webring_unsave_post: 'local-write',
+  webring_save_memory_note: 'local-write',
+  webring_update_memory_note: 'local-write',
+  webring_delete_memory_note: 'local-write',
+  webring_promote_memory_note: 'local-write',
   webring_set_feed_retention: 'local-write',
   webring_sync_rings: 'local-write',
   webring_create_friend_notice: 'local-write',
@@ -1096,6 +1106,172 @@ export class WebringMcpServer {
         name: 'webring_list_saved',
         description: 'List saved posts and photos (private copies), newest saved first.',
         inputSchema: { type: 'object', properties: { personaId: personaIdProp } },
+      },
+      {
+        name: 'webring_search_memory',
+        description:
+          'Unified local memory recall across your own posts, private memory notes, saved bookmarks, Your Circle, verified friends feed, and people. Returns ranked results with explicit cryptographic provenance.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            query: { type: 'string', description: 'Keyword or phrase to search across memory.' },
+            corpora: {
+              type: 'array',
+              items: { type: 'string', enum: ['own', 'notes', 'saved', 'circle', 'friends', 'people'] },
+              description: 'Optional subset of memory corpora to search.',
+            },
+            tag: { type: 'string', description: 'Optional tag filter.' },
+            authorSiteUrl: { type: 'string', description: 'Optional author site URL filter.' },
+            since: { type: 'string', description: 'Optional ISO-8601 date lower bound.' },
+            limit: { type: 'number', description: 'Max results (default 30, max 100).' },
+          },
+        },
+      },
+      {
+        name: 'webring_recall_context',
+        description:
+          'Build a structured, provenance-tagged Memory Context Pack for a topic and/or person across your own posts, private notes, saved bookmarks, and verified circle/friend feeds.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            topic: { type: 'string', description: 'Topic or question to recall context for.' },
+            person: { type: 'string', description: 'Optional friend name, handle, or site URL.' },
+            maxItems: { type: 'number', description: 'Max memory items to include (default 16, max 50).' },
+          },
+        },
+      },
+      {
+        name: 'webring_get_memory_stats',
+        description: 'Return counts of posts, private memory notes, saved bookmarks, circle friends, communities, and top tags.',
+        inputSchema: { type: 'object', properties: { personaId: personaIdProp } },
+      },
+      {
+        name: 'webring_list_memory_notes',
+        description: 'List local-only private memory notes (never published to the web).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            query: { type: 'string' },
+            tag: { type: 'string' },
+            pinnedOnly: { type: 'boolean' },
+            authorKind: { type: 'string', enum: ['human', 'agent'] },
+            limit: { type: 'number' },
+          },
+        },
+      },
+      {
+        name: 'webring_save_memory_note',
+        description:
+          'Save a durable private memory note locally in SQLite (marked as agent-authored, never published unless the human promotes it).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            title: { type: 'string' },
+            content: { type: 'string', description: 'Markdown note content.' },
+            tags: { type: 'array', items: { type: 'string' } },
+            sourceUrl: { type: 'string', description: 'Optional related URL.' },
+            relatedDid: { type: 'string', description: 'Optional related person DID.' },
+            pinned: { type: 'boolean' },
+          },
+          required: ['title'],
+        },
+      },
+      {
+        name: 'webring_update_memory_note',
+        description: 'Update an existing local private memory note.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            noteId: { type: 'string' },
+            title: { type: 'string' },
+            content: { type: 'string' },
+            tags: { type: 'array', items: { type: 'string' } },
+            sourceUrl: { type: ['string', 'null'] },
+            relatedDid: { type: ['string', 'null'] },
+            pinned: { type: 'boolean' },
+          },
+          required: ['noteId'],
+        },
+      },
+      {
+        name: 'webring_delete_memory_note',
+        description: 'Delete a local private memory note.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            noteId: { type: 'string' },
+          },
+          required: ['noteId'],
+        },
+      },
+      {
+        name: 'webring_promote_memory_note',
+        description: 'Promote a local private memory note into a Wall Post draft (stays local until published).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            noteId: { type: 'string' },
+          },
+          required: ['noteId'],
+        },
+      },
+      {
+        name: 'webring_hub_library_list',
+        description:
+          'List or search shared Markdown briefs, specs, runbooks, and instructions in a Webring Hub Community Library.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            hubUrl: { type: 'string', description: 'Base URL of the Webring Hub (e.g. http://127.0.0.1:8080).' },
+            query: { type: 'string' },
+            category: { type: 'string', enum: ['brief', 'spec', 'runbook', 'decision', 'reference'] },
+            tag: { type: 'string' },
+            pinned: { type: 'boolean' },
+            limit: { type: 'number' },
+          },
+          required: ['hubUrl'],
+        },
+      },
+      {
+        name: 'webring_hub_library_read',
+        description: 'Read a full Markdown document from a Webring Hub Community Library by id or slug.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            hubUrl: { type: 'string' },
+            docId: { type: 'string', description: 'Document id or slug.' },
+          },
+          required: ['hubUrl', 'docId'],
+        },
+      },
+      {
+        name: 'webring_hub_library_publish',
+        description:
+          'Publish or update a Markdown document in a Webring Hub Community Library, signed with this persona\'s Ed25519 key.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            hubUrl: { type: 'string' },
+            id: { type: 'string', description: 'Optional existing document id to update.' },
+            slug: { type: 'string' },
+            title: { type: 'string' },
+            contentMd: { type: 'string', description: 'Markdown content.' },
+            category: { type: 'string', enum: ['brief', 'spec', 'runbook', 'decision', 'reference'] },
+            tags: { type: 'array', items: { type: 'string' } },
+            pinned: { type: 'boolean' },
+          },
+          required: ['hubUrl', 'title', 'contentMd'],
+        },
       },
       {
         name: 'webring_unsave_post',
@@ -2209,6 +2385,163 @@ export class WebringMcpServer {
             resultData = saved;
             summary = `${saved.length} saved post(s)`;
           }
+          break;
+        }
+
+        case 'webring_search_memory': {
+          const ctx = this.resolveContext(args);
+          const rawCorpora = Array.isArray(args.corpora)
+            ? args.corpora.map((c) => String(c))
+            : ['own', 'notes', 'saved', 'circle', 'friends', 'people'];
+          const filteredCorpora = this.hidePrivateData()
+            ? rawCorpora.filter((c) => c !== 'notes' && c !== 'saved')
+            : rawCorpora;
+          const items = ctx.db.searchMemory({
+            query: args.query !== undefined ? String(args.query) : undefined,
+            corpora: filteredCorpora as NonNullable<Parameters<typeof ctx.db.searchMemory>[0]>['corpora'],
+            tag: args.tag !== undefined ? String(args.tag) : undefined,
+            authorSiteUrl: args.authorSiteUrl !== undefined ? String(args.authorSiteUrl) : undefined,
+            since: args.since !== undefined ? String(args.since) : undefined,
+            limit: args.limit !== undefined ? Number(args.limit) : undefined,
+          });
+          resultData = { count: items.length, items };
+          summary = `Found ${items.length} memory item(s)`;
+          break;
+        }
+
+        case 'webring_recall_context': {
+          const ctx = this.resolveContext(args);
+          const pack = ctx.db.recallMemoryContext({
+            topic: args.topic !== undefined ? String(args.topic) : undefined,
+            person: args.person !== undefined ? String(args.person) : undefined,
+            maxItems: args.maxItems !== undefined ? Number(args.maxItems) : undefined,
+          });
+          if (this.hidePrivateData()) {
+            pack.items = pack.items.filter((i) => i.corpus !== 'notes' && i.corpus !== 'saved');
+            pack.stats.totalMatches = pack.items.length;
+          }
+          resultData = pack;
+          summary = `Recalled ${pack.items.length} memory artifact(s) for "${pack.query}"`;
+          break;
+        }
+
+        case 'webring_get_memory_stats': {
+          const ctx = this.resolveContext(args);
+          resultData = ctx.db.getMemoryStats();
+          summary = 'Fetched local memory stats';
+          break;
+        }
+
+        case 'webring_list_memory_notes': {
+          const ctx = this.resolveContext(args);
+          const notes = ctx.db.listMemoryNotes({
+            query: args.query !== undefined ? String(args.query) : undefined,
+            tag: args.tag !== undefined ? String(args.tag) : undefined,
+            pinnedOnly: Boolean(args.pinnedOnly),
+            authorKind:
+              args.authorKind === 'agent' || args.authorKind === 'human' ? args.authorKind : undefined,
+            limit: args.limit !== undefined ? Number(args.limit) : undefined,
+          });
+          if (this.hidePrivateData()) {
+            resultData = { notes: [], redacted: { reason: PRIVATE_DATA_HIDDEN, count: notes.length } };
+            summary = 'Private memory notes hidden (private data)';
+          } else {
+            resultData = { count: notes.length, notes };
+            summary = `${notes.length} private memory note(s)`;
+          }
+          break;
+        }
+
+        case 'webring_save_memory_note': {
+          const ctx = this.resolveContext(args);
+          const note = ctx.db.createMemoryNote({
+            title: String(args.title || ''),
+            content: args.content !== undefined ? String(args.content) : '',
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+            sourceUrl: args.sourceUrl !== undefined ? String(args.sourceUrl) : undefined,
+            relatedDid: args.relatedDid !== undefined ? String(args.relatedDid) : undefined,
+            authorKind: 'agent',
+            pinned: Boolean(args.pinned),
+          });
+          resultData = note;
+          summary = `Saved private memory note "${note.title}"`;
+          break;
+        }
+
+        case 'webring_update_memory_note': {
+          const ctx = this.resolveContext(args);
+          const updated = ctx.db.updateMemoryNote(String(args.noteId || ''), {
+            ...(args.title !== undefined ? { title: String(args.title) } : {}),
+            ...(args.content !== undefined ? { content: String(args.content) } : {}),
+            ...(Array.isArray(args.tags) ? { tags: args.tags.map(String) } : {}),
+            ...(args.sourceUrl !== undefined
+              ? { sourceUrl: args.sourceUrl === null ? null : String(args.sourceUrl) }
+              : {}),
+            ...(args.relatedDid !== undefined
+              ? { relatedDid: args.relatedDid === null ? null : String(args.relatedDid) }
+              : {}),
+            ...(args.pinned !== undefined ? { pinned: Boolean(args.pinned) } : {}),
+          });
+          if (!updated) throw new Error(`Memory note not found: ${args.noteId}`);
+          resultData = updated;
+          summary = `Updated memory note "${updated.title}"`;
+          break;
+        }
+
+        case 'webring_delete_memory_note': {
+          const ctx = this.resolveContext(args);
+          const removed = ctx.db.deleteMemoryNote(String(args.noteId || ''));
+          resultData = { removed, noteId: args.noteId };
+          summary = removed ? 'Deleted memory note' : 'Memory note not found';
+          break;
+        }
+
+        case 'webring_promote_memory_note': {
+          const ctx = this.resolveContext(args);
+          const post = ctx.db.promoteMemoryNoteToPost(String(args.noteId || ''));
+          resultData = post;
+          summary = `Promoted memory note to Wall Post "${post.title}"`;
+          break;
+        }
+
+        case 'webring_hub_library_list': {
+          const ctx = this.resolveContext(args);
+          const res = await ctx.webringHubService.listCommunityLibrary(String(args.hubUrl || ''), {
+            q: args.query !== undefined ? String(args.query) : undefined,
+            category: args.category !== undefined ? String(args.category) : undefined,
+            tag: args.tag !== undefined ? String(args.tag) : undefined,
+            pinned: Boolean(args.pinned),
+            limit: args.limit !== undefined ? Number(args.limit) : undefined,
+          });
+          resultData = res;
+          summary = `Listed ${res.docs.length} Community Library document(s)`;
+          break;
+        }
+
+        case 'webring_hub_library_read': {
+          const ctx = this.resolveContext(args);
+          const doc = await ctx.webringHubService.readCommunityLibraryDoc(
+            String(args.hubUrl || ''),
+            String(args.docId || '')
+          );
+          resultData = doc;
+          summary = `Read Community Library document "${String(doc.title || args.docId)}"`;
+          break;
+        }
+
+        case 'webring_hub_library_publish': {
+          const ctx = this.resolveContext(args);
+          const doc = await ctx.webringHubService.publishCommunityLibraryDoc(String(args.hubUrl || ''), {
+            id: args.id !== undefined ? String(args.id) : undefined,
+            slug: args.slug !== undefined ? String(args.slug) : undefined,
+            title: String(args.title || ''),
+            contentMd: String(args.contentMd || ''),
+            category: (args.category as 'brief' | 'spec' | 'runbook' | 'decision' | 'reference') || 'reference',
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+            pinned: Boolean(args.pinned),
+          });
+          resultData = doc;
+          summary = `Published "${String(doc.title || args.title)}" to Community Library`;
           break;
         }
 

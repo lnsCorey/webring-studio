@@ -4,21 +4,54 @@
 
 # Webring Studio
 
-A desktop app for running your own corner of the web: a personal profile site that you publish as plain static files, linked to friends' sites and to webrings, with no server, platform or account in the middle.
+**Own your identity. Own your relationships. Own your memory.**
+
+> *Webring Studio is a local-first social publishing system where personal websites become durable memory for both humans and AI agents.*
+
+Instead of creating an account on somebody else's platform, you run Webring Studio on your own computer. Your posts, photos, private memory notes, social graph, cryptographic identity, and AI-accessible history stay under your control. Publishing generates signed static files that can be hosted anywhere.
+
+The result is somewhere between:
+
+- a **personal website**
+- a **social network**
+- a **knowledge garden**
+- an **AI-accessible memory system**
+
+...without requiring a central server, platform account, algorithmic feed, or permanent online service.
 
 > [!WARNING]
-> **Webring Studio is in active development.** Features, data formats and published file layouts may change between versions without migration paths, and some parts are untested outside the developer's machine. Don't rely on it as your only copy of anything you care about, and expect rough edges.
+> **Webring Studio is in active development.** Features, data formats and published file layouts may change between versions without migration paths, and some parts are untested outside the developer's machine. Use encrypted `.webring-vault` backups and 12/24-word recovery phrases to protect anything you care about.
 
-## Overview
+## A Different Model
 
-Webring Studio is split into two halves:
+Most social platforms work like this:
+- Platform owns the data
+- Users participate
+- Algorithms decide visibility
+- Identity belongs to the service
 
-- **The engine: this desktop app (Electron).** You write posts, manage photo albums, follow friends and run webrings here. It keeps everything in a local SQLite database, signs what you publish, and fetches your friends' sites when you sync.
-- **The artifact: your public site.** Publishing produces a folder of static files (HTML, JSON and media) that you can host anywhere: a **Community Relay** (on any `webring-hub-php` server), **GitHub Pages**, any **SFTP/FTP** host, or a local folder on your own server. Nothing on the public site needs a server-side runtime.
+Webring Studio works differently:
+- **You own the data** — local SQLite database, private memory notes, saved bookmarks, and feed preferences live on your machine
+- **You own the identity** — a [`did:web`](https://w3c-ccg.github.io/did-method-web/) backed by an Ed25519 key in your OS keychain (with 12/24-word seed phrases, `.webring-vault`, and M-of-N Social Recovery)
+- **You host the artifacts** — publishing emits signed static files (`HTML`, `JSON`, media, `/.well-known/did.json`, and optional `/llms.txt`) for GitHub Pages, SFTP/FTP, a blind Community Relay, or your own server
+- **Relationships emerge through synchronization** — when you sync, your local copy of the network is rebuilt from the people and communities you choose to follow
 
-Sites talk to each other only through those static files. Each site publishes signed JSON (`/api/manifest.json`, `profile.json`, `items.json`, `albums.json`, `connections.json`), and its identity is a [`did:web`](https://w3c-ccg.github.io/did-method-web/) with an Ed25519 key. When you sync, Studio pulls your friends' JSON, checks the signatures, and builds your feed locally. Likes, replies and comments you make become signed entries on *your* site, which the other person's Studio picks up the next time it syncs.
+No central feed. No engagement algorithm. No server required.
 
-Highlights:
+## Humans, Memory, and AI
+
+Webring Studio is designed for a future where humans and AI agents work together.
+
+Posts, conversations, saved items, private memory notes, communities, and relationships are stored as durable artifacts instead of disappearing into proprietary platforms. The built-in **MCP server** lets AI agents search your local memory, recall provenance-tagged context packs, record private working notes, and help draft or publish updates — while preserving human oversight and identity ownership.
+
+In this model:
+- **Humans** provide intent, judgment, and relationships.
+- **AI** assists with organization, synthesis, and retrieval.
+- **Your website & local vault** become the durable memory layer.
+
+Your social history, knowledge, and identity remain yours regardless of which AI systems, platforms, or hosting providers come and go.
+
+## Highlights
 
 - Profile, **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, threaded replies, likes, shares and photo albums
 - **Friends & Circle:** private-by-default social graph, **★ Your Circle** inner-circle view in the Neighborhood Feed, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders persisted in SQLite)

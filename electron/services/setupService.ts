@@ -117,14 +117,19 @@ export async function getSetupStatus(
   const profile = ctx.db.getProfile();
   const settings = profile.publishSettings;
   const setupState = ctx.db.getSetupState();
-  const deployMethod: 'relay' | 'github' | 'remote' =
-    settings.deployMethod === 'relay' || settings.deployMethod === 'github' || settings.deployMethod === 'remote'
+  const deployMethod: 'relay' | 'github' | 'remote' | 'local' =
+    settings.deployMethod === 'relay' ||
+    settings.deployMethod === 'github' ||
+    settings.deployMethod === 'remote' ||
+    settings.deployMethod === 'local'
       ? settings.deployMethod
       : settings.githubToken || settings.githubOwner || settings.githubRepo
         ? 'github'
         : settings.host?.trim()
           ? 'remote'
-          : 'relay';
+          : settings.exportPath?.trim() && !settings.relayUrl?.trim()
+            ? 'local'
+            : 'relay';
   const steps: SetupStep[] = [];
   const add = (id: SetupStepId, state: SetupStepState, detail: string, titleOverride?: string) =>
     steps.push({ id, title: titleOverride || STEP_TITLES[id], state, detail });
@@ -152,6 +157,19 @@ export async function getSetupStatus(
       add('site', 'done', `${actual} (Community Relay).`);
     } else {
       add('site', 'todo', 'Claim your handle on a Community Relay to set your public site address.');
+    }
+  } else if (deployMethod === 'local') {
+    const folder = (settings.exportPath || '').trim();
+    if (folder) {
+      add('github', 'done', `Publishing to local folder: ${folder}`, 'Local Workspace Folder');
+    } else {
+      add('github', 'todo', 'Choose a local folder for static site & agent memory publishing.', 'Local Workspace Folder');
+    }
+    const actual = normalizeSiteUrl(profile.siteUrl);
+    if (!isPlaceholderSiteUrl(profile.siteUrl) && actual) {
+      add('site', 'done', `${actual} (Local Workspace).`);
+    } else {
+      add('site', 'todo', 'Set a local Hub URL (e.g. http://127.0.0.1:8080/local/agent) for your did:web identity.');
     }
   } else if (deployMethod === 'remote') {
     const host = (settings.host || '').trim();
@@ -251,6 +269,7 @@ export async function getSetupStatus(
     ...(settings.relayUrl ? { relayUrl: settings.relayUrl } : {}),
     ...(settings.relayHandle ? { relayHandle: settings.relayHandle } : {}),
     ...(settings.host ? { remoteHost: settings.host } : {}),
+    ...(settings.exportPath ? { exportPath: settings.exportPath } : {}),
     siteUrl: profile.siteUrl,
     did: profile.did,
   };
@@ -367,8 +386,11 @@ export async function publishGitHubSite(
   deps: SetupDeps = {}
 ): Promise<PublishResult> {
   const settings = ctx.db.getProfile().publishSettings;
-  const method: 'relay' | 'github' | 'remote' =
-    settings.deployMethod === 'relay' || settings.deployMethod === 'github' || settings.deployMethod === 'remote'
+  const method: 'relay' | 'github' | 'remote' | 'local' =
+    settings.deployMethod === 'relay' ||
+    settings.deployMethod === 'github' ||
+    settings.deployMethod === 'remote' ||
+    settings.deployMethod === 'local'
       ? settings.deployMethod
       : settings.githubOwner && settings.githubRepo && settings.githubToken
         ? 'github'
@@ -376,7 +398,24 @@ export async function publishGitHubSite(
           ? 'relay'
           : settings.host && settings.username
             ? 'remote'
-            : 'github';
+            : settings.exportPath?.trim()
+              ? 'local'
+              : 'github';
+
+  if (method === 'local') {
+    if (!settings.exportPath?.trim()) {
+      return {
+        success: false,
+        mode: 'local',
+        destination: '',
+        filesPublished: 0,
+        message: 'Choose a Local Workspace export folder first.',
+      };
+    }
+    const result = deps.publish ? await deps.publish(ctx) : await publishTo(ctx, 'local', paths);
+    if (result.success) ctx.db.updateSetupState({ lastLiveCheck: undefined });
+    return result;
+  }
 
   if (method === 'relay') {
     if (!settings.relayUrl?.trim() || !settings.relayHandle?.trim()) {

@@ -14,7 +14,7 @@ export interface SetupStep {
   detail: string;
 }
 
-export type SetupDeployMethod = 'relay' | 'github' | 'remote';
+export type SetupDeployMethod = 'relay' | 'github' | 'remote' | 'local';
 
 export interface SetupStatus {
   steps: SetupStep[];
@@ -27,6 +27,7 @@ export interface SetupStatus {
   relayUrl?: string;
   relayHandle?: string;
   remoteHost?: string;
+  exportPath?: string;
   siteUrl: string;
   did: string;
 }

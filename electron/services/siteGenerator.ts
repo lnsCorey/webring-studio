@@ -91,11 +91,12 @@ export class StaticSiteGenerator {
     });
     const hubs = this.db.buildSignedHubDocuments().map(({ ring, doc }) => ({ path: ring.hubPath, doc }));
     const communityBars = this.getPublicWebringCommunities().map((h) => ({ url: h.url, title: h.title }));
+    const publishLlmsTxt = Boolean(this.db.getProfile().publishSettings.publishLlmsTxt);
     // The manifest's document fingerprints cover timestamps too; the documents themselves are hashed here
     const { documents: _documents, ...manifest } = bundle.manifest;
     return crypto
       .createHash('sha256')
-      .update(JSON.stringify(stripVolatile({ bundle: { ...bundle, manifest }, hubs, communityBars, media })))
+      .update(JSON.stringify(stripVolatile({ bundle: { ...bundle, manifest }, hubs, communityBars, publishLlmsTxt, media })))
       .digest('hex');
   }
 
@@ -179,6 +180,15 @@ export class StaticSiteGenerator {
     if (fs.existsSync(archiveDir)) fs.rmSync(archiveDir, { recursive: true, force: true });
     for (const { path: archivePath, doc } of bundle.archives || []) writeJson(archivePath, doc);
     writeJson('api/connections.json', bundle.connections);
+
+    // 1b. Optional static /llms.txt public knowledge index (strictly public artifacts only; never private notes/friends)
+    const llmsTxtPath = path.join(outputDir, 'llms.txt');
+    if (this.db.getProfile().publishSettings.publishLlmsTxt) {
+      fs.writeFileSync(llmsTxtPath, this.buildLlmsTxt(bundle), 'utf8');
+      filesWritten.push('llms.txt');
+    } else if (fs.existsSync(llmsTxtPath)) {
+      fs.rmSync(llmsTxtPath, { force: true });
+    }
 
     // 2. Hosted rings: a signed hub JSON (what members' Studios and visitors' Prev/Next read) and a
     // script-free directory page. Closed rings are still written so members learn they closed.
@@ -332,6 +342,82 @@ export class StaticSiteGenerator {
    * same page plus a base URL for local Media Library images and a bridge that sends link clicks
    * to Studio. Preview extras are never part of a published file.
    */
+  /**
+   * Generates a clean, zero-JS static /llms.txt Markdown index following the llms.txt convention.
+   * Strictly includes ONLY already-public profile, posts, links, and public communities — NEVER
+   * private memory notes, private friends, or saved bookmarks.
+   */
+  public buildLlmsTxt(bundle: CompleteSiteBundle): string {
+    const p = bundle.profile;
+    const base = p.siteUrl.replace(/\/+$/, '');
+    const lines: string[] = [];
+    lines.push(`# ${p.displayName}`);
+    lines.push('');
+    if (p.tagline) {
+      lines.push(`> ${p.tagline}`);
+      lines.push('');
+    }
+    lines.push(`- **Identity (DID):** \`${p.did}\``);
+    lines.push(`- **Site:** ${base}`);
+    if (p.handle) lines.push(`- **Handle:** ${p.handle}`);
+    if (p.location) lines.push(`- **Location:** ${p.location}`);
+    if (p.interests?.length) lines.push(`- **Interests:** ${p.interests.join(', ')}`);
+    if (p.now?.text) lines.push(`- **Now:** ${markdownToPlainText(p.now.text).replace(/\s+/g, ' ').trim()}`);
+    lines.push('');
+
+    if (p.bio) {
+      lines.push('## About');
+      lines.push('');
+      lines.push(markdownToPlainText(p.bio).trim());
+      lines.push('');
+    }
+
+    lines.push('## Signed JSON Endpoints');
+    lines.push('');
+    lines.push(`- [DID Identity](${base}/.well-known/did.json): W3C did:web document & Ed25519 verification key`);
+    lines.push(`- [Manifest](${base}/api/manifest.json): Signed site manifest & document fingerprints`);
+    lines.push(`- [Profile](${base}/api/profile.json): Signed profile metadata`);
+    lines.push(`- [Posts & Items](${base}/api/items.json): Signed wall posts, recommendations, events & shares`);
+    lines.push(`- [Photo Albums](${base}/api/albums.json): Signed photo album index`);
+    lines.push('');
+
+    const recentPosts = (bundle.items.items || []).filter((i) => i.type === 'post').slice(0, 20);
+    if (recentPosts.length) {
+      lines.push('## Recent Public Posts');
+      lines.push('');
+      for (const post of recentPosts) {
+        const date = String(post.createdAt || '').slice(0, 10);
+        const tagStr = post.tags?.length ? ` [${post.tags.map((t) => `#${t}`).join(' ')}]` : '';
+        const summary = markdownToPlainText(post.commentary || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        lines.push(`- [${post.title}](${post.canonicalUrl}) (${date})${tagStr}${summary ? `: ${summary}` : ''}`);
+      }
+      lines.push('');
+    }
+
+    if (p.customLinks?.length) {
+      lines.push('## Links');
+      lines.push('');
+      for (const link of p.customLinks) {
+        if (link.url && /^https?:\/\//i.test(link.url)) {
+          lines.push(`- [${link.label || link.url}](${link.url})`);
+        }
+      }
+      lines.push('');
+    }
+
+    const publicComms = this.getPublicWebringCommunities();
+    if (publicComms.length) {
+      lines.push('## Public Communities');
+      lines.push('');
+      for (const hub of publicComms) {
+        lines.push(`- [${hub.title || hub.url}](${hub.url})`);
+      }
+      lines.push('');
+    }
+
+    return lines.join('\n');
+  }
+
   private getPublicWebringCommunities() {
     return this.db.getWebringHubs().filter((h) => {
       if (h.membership !== 'member' || h.visibility !== 'public' || !h.webringOptIn) return false;
