@@ -650,6 +650,23 @@ export class StaticSiteGenerator {
     .post-body > :first-child, .profile-bio > :first-child { margin-top: 0; }
     .post-body > :last-child, .profile-bio > :last-child { margin-bottom: 0; }
     .album-description p:first-child, .album-description h2:first-child, .album-description h3:first-child { margin-top: 0.25rem; }
+    body.shell-stack[data-structure="two-equal"] #profile-root,
+    body.shell-stack[data-structure="sidebar-right"] #profile-root,
+    body.shell-stack[data-structure="sidebar-left"] #profile-root { max-width: 78rem; }
+    .page-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
+    .page-col-main, .page-col-aside { min-width: 0; }
+    @media (min-width: 900px) {
+      .page-columns-two-equal { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .page-columns-sidebar-right { grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr); }
+      .page-columns-sidebar-left { grid-template-columns: minmax(17rem, 1fr) minmax(0, 2fr); }
+      .page-columns-sidebar-left .page-col-aside { order: -1; }
+    }
+    .page-col-aside .grid { grid-template-columns: minmax(0, 1fr) !important; }
+    .page-col-aside .md\\:col-span-2 { grid-column: auto !important; }
+    .page-columns-two-equal .page-col-main .grid,
+    .page-columns-two-equal .page-col-aside .grid { grid-template-columns: minmax(0, 1fr) !important; }
+    .page-columns-two-equal .md\\:col-span-2 { grid-column: auto !important; }
+    .page-col-main .prose-block table, .page-col-aside .prose-block table { display: block; overflow-x: auto; max-width: 100%; }
 ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
   </style>
 </head>
@@ -730,16 +747,19 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
       const DEFAULT_LAYOUT = ${JSON.stringify(DEFAULT_LAYOUT)};
 
       // Look & feel (also set on <body> at publish; re-applied in case live profile.json differs)
+      const ALLOWED_STRUCTURES = ['two-equal', 'sidebar-right', 'sidebar-left'];
       function applyAppearance(a) {
         a = a || {};
         const body = document.body;
         const set = (key, value) => value ? body.setAttribute('data-' + key, value) : body.removeAttribute('data-' + key);
-        set('font', a.font && a.font !== 'theme' ? a.font : '');
-        set('corners', a.corners && a.corners !== 'rounded' ? a.corners : '');
+        const allow = (v, list) => (typeof v === 'string' && list.includes(v) ? v : '');
+        set('font', allow(a.font, ['sans', 'serif', 'rounded', 'mono']));
+        set('corners', allow(a.corners, ['sharp', 'soft']));
         set('surface', a.surface === 'flat' ? 'flat' : '');
-        set('banner', a.bannerHeight && a.bannerHeight !== 'medium' ? a.bannerHeight : '');
+        set('banner', allow(a.bannerHeight, ['short', 'tall']));
         set('avatar', a.avatarShape === 'circle' ? 'circle' : '');
-        set('background', a.background && a.background !== 'theme' ? a.background : '');
+        set('background', allow(a.background, ['gradient', 'banner-blur']));
+        set('structure', allow(a.pageStructure, ALLOWED_STRUCTURES));
         if (/^#[0-9a-fA-F]{6}$/.test(a.accent || '')) {
           const n = parseInt(a.accent.slice(1), 16);
           const luminance = (0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255)) / 255;
@@ -1423,6 +1443,45 @@ ${AVATAR_PAGE_SCRIPT}
         const stackHandle = stackRawHandle ? (stackRawHandle.startsWith('@') ? stackRawHandle : '@' + stackRawHandle) : '';
         const stackHasMeta = Boolean(profile.location || profile.atprotoHandle || (profile.customLinks && profile.customLinks.length));
         const stackHasBody = Boolean(profile.bio || (profile.interests && profile.interests.length) || stackHasMeta);
+        const rawStructure = profile.appearance && profile.appearance.pageStructure;
+        const activeStructure = ALLOWED_STRUCTURES.includes(rawStructure) ? rawStructure : 'single';
+        let stackContentHtml = blocksHtml + olderPostsHtml;
+        if (activeStructure !== 'single') {
+          const mainRendered = visibleBlocks
+            .filter(b => b.region !== 'aside')
+            .map(b => blockRenderers[b.type](b))
+            .filter(Boolean);
+          const asideRendered = visibleBlocks
+            .filter(b => b.region === 'aside')
+            .map(b => blockRenderers[b.type](b))
+            .filter(Boolean);
+          const withAd = (parts) => parts.length ? parts[0] + inFeedAdHtml + parts.slice(1).join('') : '';
+          let mainHtml = mainRendered.length ? withAd(mainRendered) : '';
+          let asideHtml = asideRendered.length ? (!mainRendered.length ? withAd(asideRendered) : asideRendered.join('')) : '';
+          if (olderPostsHtml) {
+            if (mainHtml || !asideHtml) mainHtml += olderPostsHtml;
+            else asideHtml += olderPostsHtml;
+          }
+          if (mainHtml && asideHtml) {
+            stackContentHtml =
+              '<div class="page-columns page-columns-' + activeStructure + '" data-structure="' + activeStructure + '">' +
+                '<main class="page-col-main" data-region="main">' + mainHtml + '</main>' +
+                '<aside class="page-col-aside" data-region="aside">' + asideHtml + '</aside>' +
+              '</div>';
+          } else if (mainHtml) {
+            stackContentHtml =
+              '<div class="page-columns" data-structure="' + activeStructure + '">' +
+                '<main class="page-col-main" data-region="main">' + mainHtml + '</main>' +
+              '</div>';
+          } else if (asideHtml) {
+            stackContentHtml =
+              '<div class="page-columns" data-structure="' + activeStructure + '">' +
+                '<aside class="page-col-aside" data-region="aside">' + asideHtml + '</aside>' +
+              '</div>';
+          } else {
+            stackContentHtml = inFeedAdHtml;
+          }
+        }
         root.innerHTML = \`
         \${webringBars}
         <div class="card-surface rounded-2xl overflow-hidden mb-8 shadow-xl">
@@ -1463,8 +1522,7 @@ ${AVATAR_PAGE_SCRIPT}
 
         \${headerAdHtml}
 
-        \${blocksHtml}
-        \${olderPostsHtml}
+        \${stackContentHtml}
 
         \${footerAdHtml}
         \${footerHtml}
@@ -1545,12 +1603,20 @@ ${AVATAR_PAGE_SCRIPT}
   /** Look & feel as <body> attributes, so the published page is styled before its script runs. */
   private appearanceAttributes(appearance: Appearance): string {
     const attrs: string[] = [];
-    if (appearance.font && appearance.font !== 'theme') attrs.push(`data-font="${appearance.font}"`);
-    if (appearance.corners && appearance.corners !== 'rounded') attrs.push(`data-corners="${appearance.corners}"`);
+    const allowedFonts = new Set(['sans', 'serif', 'rounded', 'mono']);
+    const allowedCorners = new Set(['sharp', 'soft']);
+    const allowedBanners = new Set(['short', 'tall']);
+    const allowedBackgrounds = new Set(['gradient', 'banner-blur']);
+    const allowedStructures = new Set(['two-equal', 'sidebar-right', 'sidebar-left']);
+    if (appearance.font && allowedFonts.has(appearance.font)) attrs.push(`data-font="${appearance.font}"`);
+    if (appearance.corners && allowedCorners.has(appearance.corners)) attrs.push(`data-corners="${appearance.corners}"`);
     if (appearance.surface === 'flat') attrs.push('data-surface="flat"');
-    if (appearance.bannerHeight && appearance.bannerHeight !== 'medium') attrs.push(`data-banner="${appearance.bannerHeight}"`);
+    if (appearance.bannerHeight && allowedBanners.has(appearance.bannerHeight)) attrs.push(`data-banner="${appearance.bannerHeight}"`);
     if (appearance.avatarShape === 'circle') attrs.push('data-avatar="circle"');
-    if (appearance.background && appearance.background !== 'theme') attrs.push(`data-background="${appearance.background}"`);
+    if (appearance.background && allowedBackgrounds.has(appearance.background)) attrs.push(`data-background="${appearance.background}"`);
+    if (appearance.pageStructure && allowedStructures.has(appearance.pageStructure)) {
+      attrs.push(`data-structure="${appearance.pageStructure}"`);
+    }
     if (appearance.accent && /^#[0-9a-fA-F]{6}$/.test(appearance.accent)) {
       const n = parseInt(appearance.accent.slice(1), 16);
       const luminance = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
