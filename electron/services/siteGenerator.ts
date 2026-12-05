@@ -1195,7 +1195,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
                       <div class="flex items-center justify-between">
                         <a href="\${safeUrl(c.authorSiteUrl)}" target="_blank" rel="noopener noreferrer" class="accent-text font-bold text-indigo-300 hover:underline">\${esc(c.authorName)}</a>
                       </div>
-                      <p class="opacity-90 whitespace-pre-line">\${esc(c.commentary || '')}</p>
+                      <div class="prose-block post-body opacity-90">\${renderMarkdown(c.commentary || '')}</div>
                     </div>
                   \`).join('')}
                 </div>

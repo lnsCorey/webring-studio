@@ -600,9 +600,12 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                         💬 Discovered Ring Comments ({postComments.length})
                       </p>
                       {postComments.map((c) => (
-                        <div key={c.id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-                          <span className="font-bold text-indigo-300">{c.authorName}: </span>
-                          <span className="text-slate-300">{c.commentary}</span>
+                        <div key={c.id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-1">
+                          <span className="font-bold text-indigo-300">{c.authorName}</span>
+                          <div
+                            className="studio-prose text-xs text-slate-300"
+                            dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                          />
                         </div>
                       ))}
                     </div>

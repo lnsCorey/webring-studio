@@ -6414,9 +6414,10 @@ export const App: React.FC = () => {
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
-                                  <p className="text-slate-200 whitespace-pre-line">
-                                    {c.commentary}
-                                  </p>
+                                  <div
+                                    className="studio-prose text-xs text-slate-200"
+                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  />
                                 </div>
                               ))}
                               {myComments.map((c) => (
@@ -6432,9 +6433,10 @@ export const App: React.FC = () => {
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
-                                  <p className="text-slate-200 whitespace-pre-line">
-                                    {c.commentary}
-                                  </p>
+                                  <div
+                                    className="studio-prose text-xs text-slate-200"
+                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  />
                                 </div>
                               ))}
                             </div>
