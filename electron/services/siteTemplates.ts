@@ -392,7 +392,7 @@ export function renderTemplatePage(ctx: any): string {
       ((item.tags || []).length ? '<p class="text-xs tpl-accent mt-1">' + item.tags.map((t: string) => '#' + esc(t)).join(' ') + '</p>' : '') +
       (r.endorsements.length ? '<p class="text-xs tpl-muted mt-1">↻ ' + r.endorsements.map((e: any) => esc(e.authorName)).join(', ') + '</p>' : '') +
       (r.comments.length
-        ? '<div class="tpl-comments">' + r.comments.map((c: any) => '<div><a href="' + safeUrl(c.authorSiteUrl) + '" target="_blank" rel="noopener noreferrer" class="font-bold tpl-accent">' + esc(c.authorName) + '</a> ' + esc(c.commentary || '') + '</div>').join('') + '</div>'
+        ? '<div class="tpl-comments">' + r.comments.map((c: any) => '<div><a href="' + safeUrl(c.authorSiteUrl) + '" target="_blank" rel="noopener noreferrer" class="font-bold tpl-accent">' + esc(c.authorName) + '</a><div class="prose-block post-body mt-0.5">' + ctx.renderMarkdown(c.commentary || '') + '</div></div>').join('') + '</div>'
         : '') +
       '<div id="live-comments-' + esc(item.id) + '" class="hidden mt-2"></div>';
   };
