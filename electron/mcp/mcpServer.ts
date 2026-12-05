@@ -653,12 +653,12 @@ export class WebringMcpServer {
             appearance: {
               type: 'object',
               description:
-                'Look & feel: { accent: "#rrggbb", font: theme|sans|serif|rounded|mono, corners: sharp|rounded|soft, surface: card|flat, bannerHeight: short|medium|tall, avatarShape: rounded|circle, background: theme|gradient|banner-blur, interactions: on|off (photo lightbox, post view, sortable tables; default on) }. Invalid fields are ignored.',
+                'Look & feel: { accent: "#rrggbb", font: theme|sans|serif|rounded|mono, corners: sharp|rounded|soft, surface: card|flat, bannerHeight: short|medium|tall, avatarShape: rounded|circle, background: theme|gradient|banner-blur, interactions: on|off (photo lightbox, post view, sortable tables; default on), pageStructure: single|two-equal|sidebar-right|sidebar-left (classic theme column layout; default single) }. Invalid fields are ignored.',
             },
             layout: {
               type: 'array',
               description:
-                'Page blocks below the profile header, in order: [{ id, type, title?, visible, options }]. Types: albums {albumIds?, style: grid|carousel}, items {kinds: [post|like|share|recommendation|comment], limit?}, friends, text {markdown}, image {url, alt, caption, link?}, links {links: [{label,url}]}, featured {canonicalUrl}, contact {entries: [{label,url}]}, guestbook. Invalid blocks are dropped. Use [] for an empty page.',
+                'Page blocks below the profile header, in order: [{ id, type, title?, visible, region?: main|aside, options }]. Types: albums {albumIds?, style: grid|carousel}, items {kinds: [post|like|share|recommendation|comment], limit?}, friends, text {markdown}, image {url, alt, caption, link?}, links {links: [{label,url}]}, featured {canonicalUrl}, contact {entries: [{label,url}]}, guestbook, rings. Invalid blocks are dropped. Use [] for an empty page.',
               items: { type: 'object' },
             },
             atprotoHandle: { type: 'string' },

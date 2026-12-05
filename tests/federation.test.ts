@@ -3554,6 +3554,124 @@ describe('Site Design (look & feel, page layout)', () => {
       }
     });
 
+    describe('multi-column page base structures', () => {
+      it('drops unknown pageStructure and block region values safely without dropping blocks', () => {
+        const parsed = ProfileDocumentSchema.parse({
+          did: 'did:web:layout.example',
+          siteUrl: 'https://layout.example',
+          handle: 'layout',
+          displayName: 'Layout',
+          updatedAt: new Date().toISOString(),
+          appearance: { pageStructure: 'three-column-future', corners: 'soft' },
+          layout: [
+            { id: 'keep-me', type: 'text', visible: true, region: 'floating-orb', options: { markdown: 'still here' } },
+            { id: 'aside-ok', type: 'friends', visible: true, region: 'aside', options: {} },
+          ],
+        });
+        expect(parsed.appearance?.pageStructure).toBeUndefined();
+        expect(parsed.appearance?.corners).toBe('soft');
+        expect(parsed.layout?.map((b) => [b.id, b.region])).toEqual([
+          ['keep-me', undefined],
+          ['aside-ok', 'aside'],
+        ]);
+      });
+
+      it('renders all 4 base structures across classic themes with DOM main-before-aside and empty-region collapse', async () => {
+        const classicThemes: ProfileTheme[] = ['neo-webring', 'minimal-zine', 'cyber-terminal', 'cozy-scrapbook'];
+        const structures = ['single', 'two-equal', 'sidebar-right', 'sidebar-left'] as const;
+
+        for (const theme of classicThemes) {
+          const db = setUp(`struct-${theme}.sqlite`, theme);
+          for (const pageStructure of structures) {
+            db.updateProfile({
+              appearance: { pageStructure },
+              layout: [
+                { id: 'main-items', type: 'items', visible: true, region: 'main', options: { kinds: ['post'] } },
+                { id: 'aside-links', type: 'links', visible: true, region: 'aside', title: 'Find me', options: { links: [{ label: 'Blog', url: 'https://blog.example' }] } },
+              ],
+            });
+            const bundle = db.buildSignedSiteBundle();
+            const html = new StaticSiteGenerator(db).buildStandaloneProfileHtml(bundle);
+            const page = await renderPage(html);
+
+            if (pageStructure === 'single') {
+              expect(html).not.toMatch(/<body[^>]*data-structure=/);
+              expect(page.html).not.toContain('page-columns-');
+              expect(page.html).toContain('Hello world');
+              expect(page.html).toContain('https://blog.example');
+            } else {
+              expect(html).toMatch(new RegExp(`<body[^>]*data-structure="${pageStructure}"`));
+              expect(page.html).toContain(`page-columns-${pageStructure}`);
+              const mainIdx = page.html.indexOf('data-region="main"');
+              const asideIdx = page.html.indexOf('data-region="aside"');
+              expect(mainIdx).toBeGreaterThan(-1);
+              expect(asideIdx).toBeGreaterThan(mainIdx);
+              expect(page.html.slice(mainIdx, asideIdx)).toContain('Hello world');
+              expect(page.html.slice(asideIdx)).toContain('https://blog.example');
+            }
+          }
+
+          // Empty secondary region collapses cleanly without rendering an empty <aside>
+          db.updateProfile({
+            appearance: { pageStructure: 'sidebar-right' },
+            layout: [{ id: 'only-main', type: 'items', visible: true, region: 'main', options: { kinds: ['post'] } }],
+          });
+          const collapsedPage = await renderPage(
+            new StaticSiteGenerator(db).buildStandaloneProfileHtml(db.buildSignedSiteBundle())
+          );
+          expect(collapsedPage.html).toContain('data-region="main"');
+          expect(collapsedPage.html).not.toContain('data-region="aside"');
+          expect(collapsedPage.html).not.toContain('page-columns-sidebar-right');
+          db.close();
+        }
+      });
+
+      it('rejects attribute/script injection in pageStructure and keeps CSP script hashes intact', async () => {
+        const db = setUp('struct-xss.sqlite', 'neo-webring');
+        const baselineBundle = db.buildSignedSiteBundle();
+        const baselineHtml = new StaticSiteGenerator(db).buildStandaloneProfileHtml(baselineBundle);
+        const countHashes = (doc: string) => (doc.match(/'sha256-[^']+'/g) || []).length;
+
+        const evilBundle = {
+          ...baselineBundle,
+          profile: {
+            ...baselineBundle.profile,
+            appearance: {
+              ...(baselineBundle.profile.appearance || {}),
+              pageStructure: '"><script>alert(1)</script>' as any,
+              font: '"><script>alert(2)</script>' as any,
+            },
+            layout: [
+              { id: 'x', type: 'text' as const, visible: true, region: '"><script>alert(3)</script>' as any, options: { markdown: 'Safe' } },
+            ],
+          },
+        };
+        const html = new StaticSiteGenerator(db).buildStandaloneProfileHtml(evilBundle);
+        expect(html).not.toContain('<script>alert(');
+        expect(html).not.toMatch(/<body[^>]*data-structure=/);
+        expect(countHashes(html)).toBe(countHashes(baselineHtml));
+
+        const page = await renderPage(html);
+        expect(page.html).not.toContain('<script>alert(');
+        expect(page.html).toContain('Safe');
+        db.close();
+      });
+
+      it('keeps untouched profile fingerprints stable and updates them when pageStructure changes', () => {
+        const db = setUp('struct-fp.sqlite', 'neo-webring');
+        const b1 = db.buildSignedSiteBundle({ publish: true });
+        db.recordPublishedDocuments(b1);
+        const b2 = db.buildSignedSiteBundle({ publish: true });
+        expect(b1.manifest.documents?.profile?.sha256).toBe(b2.manifest.documents?.profile?.sha256);
+
+        db.updateProfile({ appearance: { pageStructure: 'sidebar-left' } });
+        const b3 = db.buildSignedSiteBundle({ publish: true });
+        expect(b3.manifest.documents?.profile?.sha256).not.toBe(b1.manifest.documents?.profile?.sha256);
+        expect(verifyDocumentSignature(b3.profile, b3.didDocument.verificationMethod[0].publicKeyPem)).toBe(true);
+        db.close();
+      });
+    });
+
     it('falls back to Neo-Webring for an unknown theme, on the page and in a friend’s profile', async () => {
       const db = setUp('unknown.sqlite', 'tiktalk');
       const bundle = db.buildSignedSiteBundle();

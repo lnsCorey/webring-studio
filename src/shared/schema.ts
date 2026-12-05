@@ -252,6 +252,12 @@ export function isValidAdSlotId(rawSlotId?: string): boolean {
   return /^\d{5,20}$/.test(rawSlotId.trim());
 }
 
+export const PageStructureSchema = z.enum(['single', 'two-equal', 'sidebar-right', 'sidebar-left']);
+export type PageStructure = z.infer<typeof PageStructureSchema>;
+
+export const LayoutRegionSchema = z.enum(['main', 'aside']);
+export type LayoutRegion = z.infer<typeof LayoutRegionSchema>;
+
 /**
  * Look & feel options layered over the theme palette. Every field is optional and invalid values
  * are simply dropped (a friend's odd profile never fails to parse); missing means "as the theme".
@@ -267,6 +273,8 @@ export const AppearanceSchema = z
     background: z.enum(['theme', 'gradient', 'banner-blur']).optional().catch(undefined),
     /** Lightbox, post view and sortable tables on the published page; missing means on. */
     interactions: z.enum(['on', 'off']).optional().catch(undefined),
+    /** Responsive base column structure for classic themes; missing means single column. */
+    pageStructure: PageStructureSchema.optional().catch(undefined),
   })
   .catch({});
 export type Appearance = z.infer<typeof AppearanceSchema>;
@@ -276,6 +284,8 @@ const blockBase = {
   id: z.string().min(1).max(64),
   title: z.string().max(120).optional(),
   visible: z.boolean().default(true),
+  /** Optional target column for multi-column base structures; unknown values drop safely. */
+  region: LayoutRegionSchema.optional().catch(undefined),
 };
 export const ITEM_BLOCK_KINDS = ['post', 'like', 'share', 'recommendation', 'comment'] as const;
 
