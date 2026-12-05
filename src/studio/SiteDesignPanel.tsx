@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeftRight, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2 } from 'lucide-react';
 import {
   AlbumItem,
   Appearance,
@@ -7,7 +7,9 @@ import {
   ITEM_BLOCK_KINDS,
   LayoutBlock,
   LayoutBlockType,
+  LayoutRegion,
   MAX_LAYOUT_BLOCKS,
+  PageStructure,
   ProfileTheme,
   SharedItem,
   THEME_LABELS,
@@ -185,6 +187,48 @@ function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+const PAGE_STRUCTURES: Array<{ id: PageStructure; label: string; hint: string }> = [
+  { id: 'single', label: 'Single column', hint: 'Full width' },
+  { id: 'two-equal', label: 'Two columns', hint: '50 / 50' },
+  { id: 'sidebar-right', label: 'Right sidebar', hint: 'Main + Right' },
+  { id: 'sidebar-left', label: 'Left sidebar', hint: 'Left + Main' },
+];
+
+const SIDEBAR_FRIENDLY_TYPES: LayoutBlockType[] = ['friends', 'rings', 'contact', 'links', 'guestbook'];
+const WIDE_BLOCK_TYPES: LayoutBlockType[] = ['albums', 'items', 'guestbook'];
+
+/** Miniature wireframe of one of the four base page structures below the header. */
+function StructureThumb({ structure, active }: { structure: PageStructure; active: boolean }) {
+  const fill = active ? 'bg-indigo-400/40 border border-indigo-400/50' : 'bg-slate-700/70';
+  const head = active ? 'bg-indigo-400/60' : 'bg-slate-600/80';
+  return (
+    <div className="h-11 rounded-md bg-slate-950/90 border border-slate-800 p-1.5 flex flex-col gap-1" aria-hidden>
+      <div className={`h-2.5 rounded-[2px] ${head}`} />
+      <div className="flex-1 flex gap-1">
+        {structure === 'single' && <div className={`flex-1 rounded-[2px] ${fill}`} />}
+        {structure === 'two-equal' && (
+          <>
+            <div className={`flex-1 rounded-[2px] ${fill}`} />
+            <div className={`flex-1 rounded-[2px] ${fill}`} />
+          </>
+        )}
+        {structure === 'sidebar-right' && (
+          <>
+            <div className={`flex-[2] rounded-[2px] ${fill}`} />
+            <div className={`flex-1 rounded-[2px] ${fill}`} />
+          </>
+        )}
+        {structure === 'sidebar-left' && (
+          <>
+            <div className={`flex-1 rounded-[2px] ${fill}`} />
+            <div className={`flex-[2] rounded-[2px] ${fill}`} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const inputClass = 'w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs';
 const selectClass = 'px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs';
 
@@ -195,6 +239,9 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
   const [designTab, setDesignTab] = useState<'templates' | 'styling' | 'layout'>('templates');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
+  const [dragOverRegion, setDragOverRegion] = useState<LayoutRegion | null>(null);
+  const [seededNote, setSeededNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const pending = useRef<DesignUpdate>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -250,6 +297,87 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
 
   const themeOption = THEMES.find((t) => t.id === theme) || THEMES[0];
   const themeBackground = themeOption.background;
+  const isClassicTheme = themeOption.group === 'classic';
+  const activeStructure: PageStructure = appearance.pageStructure || 'single';
+  const useMultiColumn = isClassicTheme && activeStructure !== 'single';
+
+  const blockRegion = (b: LayoutBlock): LayoutRegion => (b.region === 'aside' ? 'aside' : 'main');
+
+  const chooseStructure = (nextStructure: PageStructure) => {
+    if (!isClassicTheme) return;
+    const nextAppearance: Appearance = {
+      ...appearance,
+      pageStructure: nextStructure === 'single' ? undefined : nextStructure,
+    };
+    setAppearance(nextAppearance);
+
+    // First time switching to a 2-column structure: auto-seed sidebar-friendly blocks if none are in aside yet
+    if (nextStructure !== 'single' && !layout.some((b) => b.region === 'aside')) {
+      let movedCount = 0;
+      const seededLayout = layout.map((b) => {
+        if (SIDEBAR_FRIENDLY_TYPES.includes(b.type)) {
+          movedCount++;
+          return { ...b, region: 'aside' as const };
+        }
+        return b;
+      });
+      if (movedCount > 0) {
+        setLayout(seededLayout);
+        setSeededNote(`Placed ${movedCount} compact ${movedCount === 1 ? 'block' : 'blocks'} into the secondary column to get you started. Drag or move any block freely.`);
+        queueSave({ appearance: nextAppearance, layout: seededLayout }, 200);
+        return;
+      }
+    }
+    setSeededNote(null);
+    queueSave({ appearance: nextAppearance }, 200);
+  };
+
+  const moveBlockToRegion = (blockId: string, targetRegion: LayoutRegion, beforeBlockId?: string) => {
+    const srcIdx = layout.findIndex((b) => b.id === blockId);
+    if (srcIdx === -1) return;
+    const next = [...layout];
+    const [moved] = next.splice(srcIdx, 1);
+    const updated: LayoutBlock = { ...moved, region: targetRegion === 'aside' ? 'aside' : undefined };
+    if (beforeBlockId && beforeBlockId !== blockId) {
+      const targetIdx = next.findIndex((b) => b.id === beforeBlockId);
+      if (targetIdx !== -1) {
+        next.splice(targetIdx, 0, updated);
+        updateLayout(next, 200);
+        return;
+      }
+    }
+    next.push(updated);
+    updateLayout(next, 200);
+  };
+
+  const moveWithinRegion = (blockId: string, direction: -1 | 1) => {
+    const block = layout.find((b) => b.id === blockId);
+    if (!block) return;
+    const region = blockRegion(block);
+    const regionIndices = layout
+      .map((b, i) => (blockRegion(b) === region ? i : -1))
+      .filter((i) => i !== -1);
+    const pos = regionIndices.indexOf(layout.findIndex((b) => b.id === blockId));
+    const targetPos = pos + direction;
+    if (pos === -1 || targetPos < 0 || targetPos >= regionIndices.length) return;
+    move(regionIndices[pos], regionIndices[targetPos]);
+  };
+
+  const regionMeta: Record<LayoutRegion, { label: string; pill: string; short: string }> =
+    activeStructure === 'two-equal'
+      ? {
+          main: { label: 'Left column', pill: '50%', short: 'Left column' },
+          aside: { label: 'Right column', pill: '50%', short: 'Right column' },
+        }
+      : activeStructure === 'sidebar-left'
+        ? {
+            main: { label: 'Main column', pill: 'Right 2/3', short: 'Main' },
+            aside: { label: 'Sidebar', pill: 'Left 1/3', short: 'Sidebar' },
+          }
+        : {
+            main: { label: 'Main column', pill: 'Left 2/3', short: 'Main' },
+            aside: { label: 'Sidebar', pill: 'Right 1/3', short: 'Sidebar' },
+          };
 
   const chooseTheme = (id: ProfileTheme) => {
     setTheme(id);
@@ -585,71 +713,278 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
       {/* Tab 3: Page Layout */}
       {designTab === 'layout' && (
         <div className="space-y-3">
+          {/* Base Structure Picker */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-300">Page structure</p>
+              <span className="text-[10px] text-slate-500">Stacks on mobile</span>
+            </div>
+            <div
+              className={`grid grid-cols-2 gap-2 ${isClassicTheme ? '' : 'opacity-50 pointer-events-none select-none'}`}
+              role="radiogroup"
+              aria-label="Page structure"
+              aria-disabled={!isClassicTheme}
+            >
+              {PAGE_STRUCTURES.map((opt) => {
+                const selected = activeStructure === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={!isClassicTheme}
+                    onClick={() => chooseStructure(opt.id)}
+                    className={`text-left p-1.5 rounded-lg border transition ${
+                      selected
+                        ? 'border-indigo-400 bg-indigo-500/10'
+                        : 'border-slate-800 hover:border-slate-600 bg-slate-950/50'
+                    }`}
+                  >
+                    <StructureThumb structure={opt.id} active={selected} />
+                    <span className="block text-xs font-semibold text-slate-100 mt-1">{opt.label}</span>
+                    <span className="block text-[10px] text-slate-400 leading-tight">{opt.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {!isClassicTheme && (
+              <p className="text-[11px] text-slate-400 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5">
+                Layout is set by <strong className="text-slate-200">{THEME_LABELS[theme]}</strong>.{' '}
+                <button
+                  type="button"
+                  onClick={() => setDesignTab('templates')}
+                  className="text-indigo-300 hover:underline font-medium"
+                >
+                  Switch to a Classic theme
+                </button>{' '}
+                to use custom column structures (your column placements are remembered).
+              </p>
+            )}
+            {seededNote && useMultiColumn && (
+              <p className="text-[11px] text-indigo-300 bg-indigo-500/10 border border-indigo-500/30 rounded-lg px-2.5 py-1.5">
+                {seededNote}
+              </p>
+            )}
+          </div>
+
           <p className="text-[11px] text-slate-400">
-            Your banner, photo, name, bio and links stay at the top. Drag the blocks below to arrange the rest of
-            the page.
+            Your banner, photo, name, bio and links stay at the top.{' '}
+            {useMultiColumn
+              ? 'Drag blocks between columns or use the move button to place content.'
+              : 'Drag the blocks below to arrange the rest of the page.'}
           </p>
-          <ul className="space-y-1.5">
-            {layout.map((block, index) => (
-              <li
-                key={block.id}
-                draggable
-                onDragStart={() => setDragIndex(index)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => {
-                  if (dragIndex !== null) move(dragIndex, index);
-                  setDragIndex(null);
-                }}
-                onDragEnd={() => setDragIndex(null)}
-                className={`rounded-xl border ${dragIndex === index ? 'border-indigo-400' : 'border-slate-800'} bg-slate-950`}
-              >
-                <div className="flex items-center gap-1.5 px-2 py-1.5">
-                  <GripVertical className="w-4 h-4 text-slate-500 cursor-grab shrink-0" aria-hidden />
-                  <button
-                    type="button"
-                    onClick={() => setExpanded(expanded === block.id ? null : block.id)}
-                    className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-500 line-through'}`}
-                  >
-                    {block.title || BLOCK_LABELS[block.type]}
-                    {block.title && <span className="text-slate-500 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
-                  </button>
-                  <button type="button" title="Move up" disabled={index === 0} onClick={() => move(index, index - 1)} className="p-1 rounded hover:bg-slate-800 disabled:opacity-30">
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button type="button" title="Move down" disabled={index === layout.length - 1} onClick={() => move(index, index + 1)} className="p-1 rounded hover:bg-slate-800 disabled:opacity-30">
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={block.visible ? 'Hide' : 'Show'}
-                    onClick={() => updateBlock(block.id, (b) => ({ ...b, visible: !b.visible }), 100)}
-                    className="p-1 rounded hover:bg-slate-800"
-                  >
-                    {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
-                  </button>
-                  <button
-                    type="button"
-                    title="Remove block"
-                    onClick={() => updateLayout(layout.filter((b) => b.id !== block.id), 100)}
-                    className="p-1 rounded hover:bg-slate-800 text-rose-300"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {expanded === block.id && (
-                  <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-800">
-                    <input
-                      className={inputClass}
-                      placeholder="Heading (leave empty for the default)"
-                      value={block.title ?? ''}
-                      onChange={(e) => updateBlock(block.id, (b) => ({ ...b, title: e.target.value || undefined }), 900)}
-                    />
-                    {renderBlockSettings(block)}
+
+          {!useMultiColumn ? (
+            <ul className="space-y-1.5">
+              {layout.map((block, index) => (
+                <li
+                  key={block.id}
+                  draggable
+                  onDragStart={() => setDragIndex(index)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragIndex !== null) move(dragIndex, index);
+                    setDragIndex(null);
+                  }}
+                  onDragEnd={() => setDragIndex(null)}
+                  className={`rounded-xl border ${dragIndex === index ? 'border-indigo-400' : 'border-slate-800'} bg-slate-950`}
+                >
+                  <div className="flex items-center gap-1.5 px-2 py-1.5">
+                    <GripVertical className="w-4 h-4 text-slate-500 cursor-grab shrink-0" aria-hidden />
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(expanded === block.id ? null : block.id)}
+                      className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-500 line-through'}`}
+                    >
+                      {block.title || BLOCK_LABELS[block.type]}
+                      {block.title && <span className="text-slate-500 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
+                    </button>
+                    <button type="button" title="Move up" disabled={index === 0} onClick={() => move(index, index - 1)} className="p-1 rounded hover:bg-slate-800 disabled:opacity-30">
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button type="button" title="Move down" disabled={index === layout.length - 1} onClick={() => move(index, index + 1)} className="p-1 rounded hover:bg-slate-800 disabled:opacity-30">
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={block.visible ? 'Hide' : 'Show'}
+                      onClick={() => updateBlock(block.id, (b) => ({ ...b, visible: !b.visible }), 100)}
+                      className="p-1 rounded hover:bg-slate-800"
+                    >
+                      {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove block"
+                      onClick={() => updateLayout(layout.filter((b) => b.id !== block.id), 100)}
+                      className="p-1 rounded hover:bg-slate-800 text-rose-300"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {expanded === block.id && (
+                    <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-800">
+                      <input
+                        className={inputClass}
+                        placeholder="Heading (leave empty for the default)"
+                        value={block.title ?? ''}
+                        onChange={(e) => updateBlock(block.id, (b) => ({ ...b, title: e.target.value || undefined }), 900)}
+                      />
+                      {renderBlockSettings(block)}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="space-y-3">
+              {(['main', 'aside'] as const).map((region) => {
+                const otherRegion: LayoutRegion = region === 'main' ? 'aside' : 'main';
+                const regionBlocks = layout.filter((b) => blockRegion(b) === region);
+                const meta = regionMeta[region];
+                const isDropTarget = dragOverRegion === region;
+                return (
+                  <div
+                    key={region}
+                    role="region"
+                    aria-label={meta.label}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverRegion !== region) setDragOverRegion(region);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverRegion === region) setDragOverRegion(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragBlockId) moveBlockToRegion(dragBlockId, region);
+                      setDragBlockId(null);
+                      setDragOverRegion(null);
+                    }}
+                    className={`rounded-xl border p-2 space-y-1.5 transition ${
+                      isDropTarget
+                        ? 'border-indigo-400 bg-indigo-500/10'
+                        : 'border-slate-800 bg-slate-950/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-semibold text-slate-200">{meta.label}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                        {meta.pill} · {regionBlocks.length}
+                      </span>
+                    </div>
+                    {regionBlocks.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 text-center py-3 px-2 border border-dashed border-slate-800 rounded-lg">
+                        Drop a block here, or use the move button on any block. Empty columns collapse automatically.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {regionBlocks.map((block, rIdx) => (
+                          <li
+                            key={block.id}
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              setDragBlockId(block.id);
+                            }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (dragOverRegion !== region) setDragOverRegion(region);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (dragBlockId) moveBlockToRegion(dragBlockId, region, block.id);
+                              setDragBlockId(null);
+                              setDragOverRegion(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragBlockId(null);
+                              setDragOverRegion(null);
+                            }}
+                            className={`rounded-xl border ${dragBlockId === block.id ? 'border-indigo-400' : 'border-slate-800'} bg-slate-950`}
+                          >
+                            <div className="flex items-center gap-1 px-2 py-1.5">
+                              <GripVertical className="w-4 h-4 text-slate-500 cursor-grab shrink-0" aria-hidden />
+                              <button
+                                type="button"
+                                onClick={() => setExpanded(expanded === block.id ? null : block.id)}
+                                className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-500 line-through'}`}
+                              >
+                                {block.title || BLOCK_LABELS[block.type]}
+                                {block.title && <span className="text-slate-500 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
+                              </button>
+                              <button
+                                type="button"
+                                title={`Move to ${regionMeta[otherRegion].short}`}
+                                aria-label={`Move ${block.title || BLOCK_LABELS[block.type]} to ${regionMeta[otherRegion].short}`}
+                                onClick={() => moveBlockToRegion(block.id, otherRegion)}
+                                className="p-1 rounded hover:bg-slate-800 text-indigo-300"
+                              >
+                                <ArrowLeftRight className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Move up"
+                                disabled={rIdx === 0}
+                                onClick={() => moveWithinRegion(block.id, -1)}
+                                className="p-1 rounded hover:bg-slate-800 disabled:opacity-30"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Move down"
+                                disabled={rIdx === regionBlocks.length - 1}
+                                onClick={() => moveWithinRegion(block.id, 1)}
+                                className="p-1 rounded hover:bg-slate-800 disabled:opacity-30"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={block.visible ? 'Hide' : 'Show'}
+                                onClick={() => updateBlock(block.id, (b) => ({ ...b, visible: !b.visible }), 100)}
+                                className="p-1 rounded hover:bg-slate-800"
+                              >
+                                {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                              </button>
+                              <button
+                                type="button"
+                                title="Remove block"
+                                onClick={() => updateLayout(layout.filter((b) => b.id !== block.id), 100)}
+                                className="p-1 rounded hover:bg-slate-800 text-rose-300"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            {expanded === block.id && (
+                              <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-800">
+                                {region === 'aside' && activeStructure !== 'two-equal' && WIDE_BLOCK_TYPES.includes(block.type) && (
+                                  <p className="text-[11px] text-slate-400">
+                                    In a narrow sidebar, this block automatically stacks into a single column.
+                                  </p>
+                                )}
+                                <input
+                                  className={inputClass}
+                                  placeholder="Heading (leave empty for the default)"
+                                  value={block.title ?? ''}
+                                  onChange={(e) => updateBlock(block.id, (b) => ({ ...b, title: e.target.value || undefined }), 900)}
+                                />
+                                {renderBlockSettings(block)}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {layout.length < MAX_LAYOUT_BLOCKS && (
             <div className="flex flex-wrap items-center gap-2">
               <Plus className="w-3.5 h-3.5 text-slate-400" />
