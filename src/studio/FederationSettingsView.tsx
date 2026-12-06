@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { BridgeTrustDisclosureBanner, TrustBadge } from './TrustBadge';
 
 export interface BlueskySettingsView {
   enabled: boolean;
@@ -332,6 +333,8 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
         </div>
       </div>
 
+      <BridgeTrustDisclosureBanner network="both" />
+
       {statusNotice && (
         <div
           className={`p-3 rounded-xl text-xs border ${
@@ -531,6 +534,7 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
               />
               Check &ldquo;Also share to Fediverse&rdquo; by default on new posts
             </label>
+            {apDefaultCrossPost && <BridgeTrustDisclosureBanner network="activitypub" compact />}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -608,19 +612,14 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
             {replies.map((rep) => (
               <div
                 key={rep.id}
-                className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2"
+                className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 border-l-2 border-l-amber-400/70 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                        rep.network === 'activitypub'
-                          ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
-                          : 'bg-sky-500/15 border-sky-500/30 text-sky-300'
-                      }`}
-                    >
-                      {rep.network === 'activitypub' ? '🐘 Fediverse' : '🦋 Bluesky'}
-                    </span>
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <TrustBadge
+                      level={rep.network === 'activitypub' ? 'bridge-activitypub' : 'bridge-atproto'}
+                      compact
+                    />
                     <span className="font-semibold text-white truncate">{rep.authorName}</span>
                     <span className="text-slate-400 truncate">@{rep.authorHandle}</span>
                   </div>

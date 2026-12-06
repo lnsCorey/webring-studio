@@ -297,6 +297,20 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:memory-notes-update', id, updates),
   deleteMemoryNote: (id: string) => ipcRenderer.invoke('studio:memory-notes-delete', id),
   promoteMemoryNote: (id: string) => ipcRenderer.invoke('studio:memory-notes-promote', id),
+  listDraftAnnotations: (opts?: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:steering-annotations-list', opts),
+  saveDraftAnnotationsBatch: (input: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:steering-annotations-save-batch', input),
+  listSteeringRules: (opts?: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:steering-rules-list', opts),
+  createSteeringRule: (input: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:steering-rules-create', input),
+  updateSteeringRule: (id: string, patch: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:steering-rules-update', id, patch),
+  deleteSteeringRule: (id: string) =>
+    ipcRenderer.invoke('studio:steering-rules-delete', id),
+  applyGuildPreset: (input: Record<string, unknown>) =>
+    ipcRenderer.invoke('studio:apply-guild-preset', input),
   getSocialRecoveryState: () => ipcRenderer.invoke('studio:recovery-get-state'),
   setSocialRecoveryPolicy: (threshold: number, guardianSiteUrls: string[]) =>
     ipcRenderer.invoke('studio:recovery-set-policy', threshold, guardianSiteUrls),

@@ -9,6 +9,7 @@ import { StudioViewMode, ViewModeToggle, loadViewMode, saveViewMode } from './Vi
 import { ItemFilterType, filterAndSortItems } from './studioFilters';
 import { PostExtrasDraft, PostExtrasFields, formatEventWhen, formatVouchSummary } from './PostExtras';
 import type { FederatedReplyView, FederatedSyndicationView } from './FederationSettingsView';
+import { BridgeTrustDisclosureBanner } from './TrustBadge';
 
 export interface PostsLibraryViewProps {
   items: SharedItem[];
@@ -936,6 +937,18 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                         Client-signed ActivityPub ({apFollowerCount} follower{apFollowerCount === 1 ? '' : 's'})
                       </span>
                     </label>
+                  )}
+                  {(crossPostBluesky || crossPostAp) && (
+                    <BridgeTrustDisclosureBanner
+                      network={
+                        crossPostBluesky && crossPostAp
+                          ? 'both'
+                          : crossPostAp
+                            ? 'activitypub'
+                            : 'bluesky'
+                      }
+                      compact
+                    />
                   )}
                 </div>
               )}

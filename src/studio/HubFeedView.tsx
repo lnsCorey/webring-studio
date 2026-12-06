@@ -18,6 +18,8 @@ import { friendAvatarSrc } from '../shared/avatar';
 import { renderMarkdown } from '../shared/markdown';
 import { formatFullLocalTime, formatRelativeTime } from '../shared/relativeTime';
 import { HubFeedEntryView, WebringHubApi, WebringHubView } from './WebringHubPanels';
+import { TrustBadge } from './TrustBadge';
+import { classifyTrustLevel } from '../shared/trust';
 
 const ESTIMATED_ROW_HEIGHT = 240;
 const OVERSCAN_ROWS = 5;
@@ -497,9 +499,15 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-sm truncate">{entry.authorName}</span>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono">
-                            ✓ Verified DID
-                          </span>
+                          <TrustBadge
+                            level={
+                              classifyTrustLevel({
+                                kind: 'hub',
+                                verifiedSignature: isMine || isFriend,
+                              }).level
+                            }
+                            compact
+                          />
                           {isMine && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">
                               You

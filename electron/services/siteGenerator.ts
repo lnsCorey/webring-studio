@@ -6,6 +6,7 @@ import { buildActivityPubActor, buildWebFingerDocument } from './activityPubBrid
 import { MediaLibrary } from './mediaLibrary';
 import { makeFaviconImages } from './imagePipeline';
 import { markdownToPlainText, renderMarkdown } from '../../src/shared/markdown';
+import { stripAnnotationsFromMarkdown } from '../../src/shared/annotations';
 import { formatRelativeTime } from '../../src/shared/relativeTime';
 import { AVATAR_PAGE_SCRIPT } from '../../src/shared/avatar';
 import { renderTemplatePage, TEMPLATE_CONFIG, TEMPLATE_CSS, templateBodyClasses } from './siteTemplates';
@@ -388,7 +389,10 @@ export class StaticSiteGenerator {
       for (const post of recentPosts) {
         const date = String(post.createdAt || '').slice(0, 10);
         const tagStr = post.tags?.length ? ` [${post.tags.map((t) => `#${t}`).join(' ')}]` : '';
-        const summary = markdownToPlainText(post.commentary || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        const summary = markdownToPlainText(stripAnnotationsFromMarkdown(post.commentary || ''))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 180);
         lines.push(`- [${post.title}](${post.canonicalUrl}) (${date})${tagStr}${summary ? `: ${summary}` : ''}`);
       }
       lines.push('');

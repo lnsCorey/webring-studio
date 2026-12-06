@@ -2,6 +2,14 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import {
+  DraftAnnotationRecord,
+  formatAnnotationBlock,
+  formatSteeringRulesContextBlock,
+  isSteeringCategory,
+  SteeringCategory,
+  SteeringRuleRecord,
+} from '../../src/shared/annotations';
+import {
   AdsAddon,
   AlbumDisplay,
   AlbumItem,
@@ -556,6 +564,8 @@ export interface MemoryContextPack {
     siteUrl: string;
     nowText?: string;
   };
+  steeringContextBlock?: string;
+  steeringRules?: SteeringRuleRecord[];
   stats: {
     totalMatches: number;
     byCorpus: Record<string, number>;
@@ -1847,6 +1857,41 @@ export class StudioDatabase {
               updated_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_memory_notes_updated ON memory_notes(pinned DESC, updated_at DESC);
+          `);
+        },
+      },
+      {
+        // Phase 2 / Epic 2: Local-only agent draft annotations and steering rules (strictly per-persona).
+        version: 13,
+        name: 'agent_steering_loop',
+        up: () => {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS agent_draft_annotations (
+              id TEXT PRIMARY KEY,
+              draft_id TEXT NOT NULL,
+              persona_id TEXT NOT NULL,
+              category TEXT CHECK(category IN ('FACTUAL', 'SECURITY', 'TONE_STYLE', 'ARCHITECTURAL')) NOT NULL,
+              target_snippet TEXT NOT NULL,
+              feedback TEXT NOT NULL,
+              instruction TEXT NOT NULL,
+              status TEXT CHECK(status IN ('revision_requested', 'resolved')) NOT NULL DEFAULT 'revision_requested',
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS agent_steering_rules (
+              id TEXT PRIMARY KEY,
+              persona_id TEXT NOT NULL,
+              category TEXT CHECK(category IN ('FACTUAL', 'SECURITY', 'TONE_STYLE', 'ARCHITECTURAL')) NOT NULL,
+              rule_summary TEXT NOT NULL,
+              rule_details TEXT NOT NULL,
+              originating_annotation_id TEXT,
+              tags_json TEXT NOT NULL DEFAULT '[]',
+              created_at TEXT NOT NULL,
+              hit_count INTEGER NOT NULL DEFAULT 0,
+              is_active INTEGER NOT NULL DEFAULT 1,
+              FOREIGN KEY (originating_annotation_id) REFERENCES agent_draft_annotations(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_steering_persona ON agent_steering_rules(persona_id, category, is_active);
+            CREATE INDEX IF NOT EXISTS idx_annotations_draft ON agent_draft_annotations(draft_id);
           `);
         },
       },
@@ -3182,6 +3227,14 @@ export class StudioDatabase {
     for (const item of items) {
       byCorpus[item.corpus] = (byCorpus[item.corpus] || 0) + 1;
     }
+    const activeRules = this.listSteeringRules({ activeOnly: true });
+    if (activeRules.length > 0) {
+      this.incrementSteeringRuleHits(activeRules.map((r) => r.id));
+    }
+    const steeringContextBlock = formatSteeringRulesContextBlock(
+      profile.displayName || 'active-persona',
+      activeRules
+    );
     return {
       query: query || opts.person || '*',
       generatedAt: new Date().toISOString(),
@@ -3191,12 +3244,275 @@ export class StudioDatabase {
         siteUrl: normalizeSiteUrl(profile.siteUrl),
         ...(profile.now?.text ? { nowText: profile.now.text } : {}),
       },
+      ...(steeringContextBlock ? { steeringContextBlock, steeringRules: activeRules } : {}),
       stats: {
         totalMatches: items.length,
         byCorpus,
       },
       items,
     };
+  }
+
+  // =========================================================================
+  // Phase 2 / Epic 2: Agent Draft Annotations & Persistent Steering Rules
+  // =========================================================================
+
+  private rowToDraftAnnotation(row: Record<string, unknown>): DraftAnnotationRecord {
+    return {
+      id: String(row.id),
+      draftId: String(row.draft_id),
+      personaId: String(row.persona_id),
+      category: String(row.category) as SteeringCategory,
+      targetSnippet: String(row.target_snippet || ''),
+      feedback: String(row.feedback || ''),
+      instruction: String(row.instruction || ''),
+      status: String(row.status) === 'resolved' ? 'resolved' : 'revision_requested',
+      createdAt: String(row.created_at),
+    };
+  }
+
+  private rowToSteeringRule(row: Record<string, unknown>): SteeringRuleRecord {
+    let tags: string[] = [];
+    try {
+      const parsed = JSON.parse(String(row.tags_json || '[]'));
+      if (Array.isArray(parsed)) tags = parsed.map((t) => String(t)).filter(Boolean);
+    } catch {
+      tags = [];
+    }
+    return {
+      id: String(row.id),
+      personaId: String(row.persona_id),
+      category: String(row.category) as SteeringCategory,
+      ruleSummary: String(row.rule_summary || ''),
+      ruleDetails: String(row.rule_details || ''),
+      ...(row.originating_annotation_id
+        ? { originatingAnnotationId: String(row.originating_annotation_id) }
+        : {}),
+      tags,
+      hitCount: Number(row.hit_count || 0),
+      isActive: Number(row.is_active ?? 1) === 1,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  public saveDraftAnnotation(input: {
+    draftId: string;
+    personaId: string;
+    category: SteeringCategory;
+    targetSnippet: string;
+    feedback: string;
+    instruction: string;
+  }): DraftAnnotationRecord {
+    if (!isSteeringCategory(input.category)) {
+      throw new Error(`Invalid steering category: ${String(input.category)}`);
+    }
+    const draftId = String(input.draftId || '').trim();
+    const personaId = String(input.personaId || '').trim() || 'default';
+    const targetSnippet = String(input.targetSnippet || '').trim();
+    const feedback = String(input.feedback || '').trim();
+    const instruction = String(input.instruction || '').trim();
+    if (!draftId) throw new Error('draftId is required.');
+    if (!feedback) throw new Error('feedback is required.');
+    if (!instruction) throw new Error('instruction is required.');
+
+    const id = `ann-${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO agent_draft_annotations
+          (id, draft_id, persona_id, category, target_snippet, feedback, instruction, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'revision_requested', ?)`
+      )
+      .run(id, draftId, personaId, input.category, targetSnippet, feedback, instruction, now);
+    const row = this.db
+      .prepare('SELECT * FROM agent_draft_annotations WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.rowToDraftAnnotation(row);
+  }
+
+  public listDraftAnnotations(opts: {
+    draftId?: string;
+    status?: 'revision_requested' | 'resolved' | 'all';
+  } = {}): DraftAnnotationRecord[] {
+    const status = opts.status || 'revision_requested';
+    const clauses: string[] = [];
+    const params: Array<string> = [];
+    if (opts.draftId && opts.draftId.trim()) {
+      clauses.push('draft_id = ?');
+      params.push(opts.draftId.trim());
+    }
+    if (status !== 'all') {
+      clauses.push('status = ?');
+      params.push(status);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM agent_draft_annotations ${where} ORDER BY created_at ASC`)
+      .all(...params) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.rowToDraftAnnotation(r));
+  }
+
+  public resolveDraftAnnotations(draftId: string): number {
+    const res = this.db
+      .prepare(
+        `UPDATE agent_draft_annotations SET status = 'resolved' WHERE draft_id = ? AND status = 'revision_requested'`
+      )
+      .run(draftId) as { changes?: number };
+    return Number(res?.changes || 0);
+  }
+
+  public getDraftAnnotationBundle(draftId: string): {
+    draftId: string;
+    title: string;
+    originalText: string;
+    annotatedText: string;
+    annotations: DraftAnnotationRecord[];
+  } {
+    const item = this.getItems().find((i) => i.id === draftId);
+    const annotations = this.listDraftAnnotations({ draftId, status: 'revision_requested' });
+    const originalText = item?.commentary || '';
+    const blocks = annotations.map((a) =>
+      formatAnnotationBlock({
+        category: a.category,
+        targetSnippet: a.targetSnippet,
+        feedback: a.feedback,
+        instruction: a.instruction,
+      })
+    );
+    const annotatedText =
+      blocks.length > 0
+        ? [originalText.trim(), ...blocks].filter(Boolean).join('\n\n')
+        : originalText;
+    return {
+      draftId,
+      title: item?.title || draftId,
+      originalText,
+      annotatedText,
+      annotations,
+    };
+  }
+
+  public recordSteeringRule(input: {
+    personaId: string;
+    category: SteeringCategory;
+    ruleSummary: string;
+    ruleDetails: string;
+    originatingAnnotationId?: string;
+    tags?: string[];
+  }): SteeringRuleRecord {
+    if (!isSteeringCategory(input.category)) {
+      throw new Error(`Invalid steering category: ${String(input.category)}`);
+    }
+    const personaId = String(input.personaId || '').trim() || 'default';
+    const ruleSummary = String(input.ruleSummary || '').trim();
+    const ruleDetails = String(input.ruleDetails || '').trim();
+    if (!ruleSummary) throw new Error('ruleSummary is required.');
+    if (!ruleDetails) throw new Error('ruleDetails is required.');
+    const tags = Array.isArray(input.tags)
+      ? Array.from(new Set(input.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean)))
+      : [];
+    const originatingId = input.originatingAnnotationId?.trim() || null;
+    const validOriginating =
+      originatingId &&
+      Boolean(
+        this.db.prepare('SELECT id FROM agent_draft_annotations WHERE id = ?').get(originatingId)
+      )
+        ? originatingId
+        : null;
+
+    const id = `rule-${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO agent_steering_rules
+          (id, persona_id, category, rule_summary, rule_details, originating_annotation_id, tags_json, created_at, hit_count, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`
+      )
+      .run(id, personaId, input.category, ruleSummary, ruleDetails, validOriginating, JSON.stringify(tags), now);
+    const row = this.db
+      .prepare('SELECT * FROM agent_steering_rules WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.rowToSteeringRule(row);
+  }
+
+  public listSteeringRules(opts: {
+    category?: SteeringCategory;
+    activeOnly?: boolean;
+  } = {}): SteeringRuleRecord[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.category && isSteeringCategory(opts.category)) {
+      clauses.push('category = ?');
+      params.push(opts.category);
+    }
+    if (opts.activeOnly) {
+      clauses.push('is_active = 1');
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = this.db
+      .prepare(`SELECT * FROM agent_steering_rules ${where} ORDER BY is_active DESC, created_at DESC`)
+      .all(...params) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.rowToSteeringRule(r));
+  }
+
+  public updateSteeringRule(
+    id: string,
+    patch: {
+      category?: SteeringCategory;
+      ruleSummary?: string;
+      ruleDetails?: string;
+      isActive?: boolean;
+      tags?: string[];
+    }
+  ): SteeringRuleRecord | undefined {
+    const existing = this.db
+      .prepare('SELECT * FROM agent_steering_rules WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+    if (!existing) return undefined;
+    const category =
+      patch.category && isSteeringCategory(patch.category)
+        ? patch.category
+        : (String(existing.category) as SteeringCategory);
+    const ruleSummary =
+      patch.ruleSummary !== undefined ? String(patch.ruleSummary).trim() : String(existing.rule_summary);
+    const ruleDetails =
+      patch.ruleDetails !== undefined ? String(patch.ruleDetails).trim() : String(existing.rule_details);
+    const isActive =
+      patch.isActive !== undefined ? (patch.isActive ? 1 : 0) : Number(existing.is_active ?? 1);
+    const tagsJson =
+      patch.tags !== undefined
+        ? JSON.stringify(
+            Array.from(new Set(patch.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean)))
+          )
+        : String(existing.tags_json || '[]');
+    this.db
+      .prepare(
+        `UPDATE agent_steering_rules
+         SET category = ?, rule_summary = ?, rule_details = ?, is_active = ?, tags_json = ?
+         WHERE id = ?`
+      )
+      .run(category, ruleSummary, ruleDetails, isActive, tagsJson, id);
+    const row = this.db
+      .prepare('SELECT * FROM agent_steering_rules WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return this.rowToSteeringRule(row);
+  }
+
+  public deleteSteeringRule(id: string): boolean {
+    const res = this.db
+      .prepare('DELETE FROM agent_steering_rules WHERE id = ?')
+      .run(id) as { changes?: number };
+    return Number(res?.changes || 0) > 0;
+  }
+
+  public incrementSteeringRuleHits(ids: string[]): void {
+    if (!ids.length) return;
+    const stmt = this.db.prepare(
+      'UPDATE agent_steering_rules SET hit_count = hit_count + 1 WHERE id = ?'
+    );
+    for (const id of ids) {
+      stmt.run(id);
+    }
   }
 
   public getMemoryStats(): MemoryStats {

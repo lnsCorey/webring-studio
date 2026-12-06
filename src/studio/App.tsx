@@ -58,6 +58,8 @@ import {
 } from './feedRanking';
 import { FeedRankingControls, FeedScoreBadge } from './FeedRankingControls';
 import { MediaLibraryView } from './MediaLibraryView';
+import { TrustBadge } from './TrustBadge';
+import { classifyTrustLevel } from '../shared/trust';
 import { PostsLibraryView } from './PostsLibraryView';
 import { EMPTY_POST_EXTRAS, PostExtrasDraft, extrasToFields } from './PostExtras';
 import { FriendEdit, FriendEditor } from './FriendEditor';
@@ -69,6 +71,9 @@ import { KeyChangeDialog, KeyChangeFriend } from './KeyChangeDialog';
 import { ConfirmDialog, PlaintextConsentDialog, SecurityBanner, SecurityStatusView } from './SecurityBanner';
 import { McpApprovalModal, McpApprovalPanel, McpApprovalView } from './McpApprovalModal';
 import { HeldAgentChangeView, HeldChangesPanel } from './HeldChangesPanel';
+import { DraftSteeringModal } from './DraftSteeringModal';
+import { SteeringRulesPanel } from './SteeringRulesPanel';
+import type { DraftAnnotationRecord, SteeringCategory, SteeringRuleRecord } from '../shared/annotations';
 import { SafetyControlsHelp } from './SafetyControlsHelp';
 import { authMethodOf, HostKeyMismatchDialog, SftpHostKeyApi, SftpSecurityControls } from './SftpSecurityControls';
 
@@ -1078,6 +1083,21 @@ declare global {
       updateMemoryNote?: (id: string, updates: Record<string, unknown>) => Promise<MemoryNoteView | undefined>;
       deleteMemoryNote?: (id: string) => Promise<boolean>;
       promoteMemoryNote?: (id: string) => Promise<SharedItem>;
+      listDraftAnnotations?: (opts?: Record<string, unknown>) => Promise<DraftAnnotationRecord[]>;
+      saveDraftAnnotationsBatch?: (input: Record<string, unknown>) => Promise<DraftAnnotationRecord[]>;
+      listSteeringRules?: (opts?: Record<string, unknown>) => Promise<SteeringRuleRecord[]>;
+      createSteeringRule?: (input: Record<string, unknown>) => Promise<SteeringRuleRecord>;
+      updateSteeringRule?: (id: string, patch: Record<string, unknown>) => Promise<SteeringRuleRecord | undefined>;
+      deleteSteeringRule?: (id: string) => Promise<boolean>;
+      applyGuildPreset?: (input: Record<string, unknown>) => Promise<{
+        presetId: 'research-guild' | 'ttrpg-guild' | 'agent-dev-guild' | 'personal-web';
+        presetName: string;
+        publishLlmsTxt: boolean;
+        tagsAdded: string[];
+        workspaceId?: string;
+        workspaceName?: string;
+        createdPersonas: Array<{ id: string; label: string; displayName: string }>;
+      }>;
     };
   }
 }
@@ -1437,6 +1457,23 @@ export const App: React.FC = () => {
   const [federatedSyndications, setFederatedSyndications] = useState<FederatedSyndicationView[]>([]);
   const [federatedReplies, setFederatedReplies] = useState<FederatedReplyView[]>([]);
   const [crossPostBluesky, setCrossPostBluesky] = useState(false);
+  // Phase 2 / Epic 2: Agent Draft Steering & Alignment Rules state
+  const [steeringModalOpen, setSteeringModalOpen] = useState(false);
+  const [draftAnnotations, setDraftAnnotations] = useState<DraftAnnotationRecord[]>([]);
+  const [steeringRules, setSteeringRules] = useState<SteeringRuleRecord[]>([]);
+
+  const reloadSteeringState = async () => {
+    try {
+      const [anns, rules] = await Promise.all([
+        window.studioApi?.listDraftAnnotations?.({ status: 'revision_requested' }) ?? Promise.resolve([]),
+        window.studioApi?.listSteeringRules?.({}) ?? Promise.resolve([]),
+      ]);
+      setDraftAnnotations(anns || []);
+      setSteeringRules(rules || []);
+    } catch {
+      // Steering tables unavailable in non-Electron test harness
+    }
+  };
   // Phase E2: ActivityPub / Fediverse state
   const [apSettings, setApSettings] = useState<ActivityPubSettingsView>({
     enabled: false,
@@ -1739,6 +1776,7 @@ export const App: React.FC = () => {
     window.studioApi.setupDismiss
       ? {
           getSetupStatus: window.studioApi.getSetupStatus,
+          applyGuildPreset: window.studioApi.applyGuildPreset,
           githubLoginAvailable: window.studioApi.githubLoginAvailable,
           // A GitHub token is a secret: without the keychain, ask before sign-in stores it unencrypted
           githubLoginStart: async () => {
@@ -1801,6 +1839,7 @@ export const App: React.FC = () => {
     void refreshSetupStatus();
     void reloadWebringHubs();
     void reloadBlueskyState();
+    void reloadSteeringState();
     const data = await window.studioApi.getBundle();
     if (data.activeWorkspaceId !== undefined) {
       setActiveWorkspaceId(data.activeWorkspaceId);
@@ -6112,52 +6151,71 @@ export const App: React.FC = () => {
 
           {/* TAB 4C: MEMORY & PRIVATE NOTES (AGENTIC MEMORY ENGINE) */}
           {activeTab === 'memory' && (
-            <MemoryPanel
-              activePersonaId={activePersonaId}
-              onSearch={async (opts) => {
-                if (!window.studioApi?.searchMemory) return [];
-                return window.studioApi.searchMemory(opts);
-              }}
-              onGetStats={async () => {
-                if (!window.studioApi?.getMemoryStats) {
-                  return {
-                    ownPosts: 0,
-                    privateNotes: 0,
-                    savedBookmarks: 0,
-                    circleFriends: 0,
-                    totalFriends: 0,
-                    verifiedFeedEntries: 0,
-                    communities: 0,
-                    topTags: [],
-                  };
-                }
-                return window.studioApi.getMemoryStats();
-              }}
-              onListNotes={async () => {
-                if (!window.studioApi?.listMemoryNotes) return [];
-                return window.studioApi.listMemoryNotes();
-              }}
-              onCreateNote={async (input) => {
-                if (!window.studioApi?.createMemoryNote) throw new Error('Memory notes unavailable.');
-                return window.studioApi.createMemoryNote(input);
-              }}
-              onUpdateNote={async (id, updates) => {
-                if (!window.studioApi?.updateMemoryNote) throw new Error('Memory notes unavailable.');
-                return window.studioApi.updateMemoryNote(id, updates);
-              }}
-              onDeleteNote={async (id) => {
-                if (!window.studioApi?.deleteMemoryNote) throw new Error('Memory notes unavailable.');
-                return window.studioApi.deleteMemoryNote(id);
-              }}
-              onPromoteNote={async (id) => {
-                if (!window.studioApi?.promoteMemoryNote) throw new Error('Promote note unavailable.');
-                const res = await window.studioApi.promoteMemoryNote(id);
-                await refreshStudioData();
-                return res;
-              }}
-              onOpenExternal={(url) => void window.studioApi?.openExternal(url)}
-              onNotify={notify}
-            />
+            <div className="space-y-6">
+              <MemoryPanel
+                activePersonaId={activePersonaId}
+                onSearch={async (opts) => {
+                  if (!window.studioApi?.searchMemory) return [];
+                  return window.studioApi.searchMemory(opts);
+                }}
+                onGetStats={async () => {
+                  if (!window.studioApi?.getMemoryStats) {
+                    return {
+                      ownPosts: 0,
+                      privateNotes: 0,
+                      savedBookmarks: 0,
+                      circleFriends: 0,
+                      totalFriends: 0,
+                      verifiedFeedEntries: 0,
+                      communities: 0,
+                      topTags: [],
+                    };
+                  }
+                  return window.studioApi.getMemoryStats();
+                }}
+                onListNotes={async () => {
+                  if (!window.studioApi?.listMemoryNotes) return [];
+                  return window.studioApi.listMemoryNotes();
+                }}
+                onCreateNote={async (input) => {
+                  if (!window.studioApi?.createMemoryNote) throw new Error('Memory notes unavailable.');
+                  return window.studioApi.createMemoryNote(input);
+                }}
+                onUpdateNote={async (id, updates) => {
+                  if (!window.studioApi?.updateMemoryNote) throw new Error('Memory notes unavailable.');
+                  return window.studioApi.updateMemoryNote(id, updates);
+                }}
+                onDeleteNote={async (id) => {
+                  if (!window.studioApi?.deleteMemoryNote) throw new Error('Memory notes unavailable.');
+                  return window.studioApi.deleteMemoryNote(id);
+                }}
+                onPromoteNote={async (id) => {
+                  if (!window.studioApi?.promoteMemoryNote) throw new Error('Promote note unavailable.');
+                  const res = await window.studioApi.promoteMemoryNote(id);
+                  await refreshStudioData();
+                  return res;
+                }}
+                onOpenExternal={(url) => void window.studioApi?.openExternal(url)}
+                onNotify={notify}
+              />
+              <SteeringRulesPanel
+                rules={steeringRules}
+                onCreate={async (input) => {
+                  await window.studioApi?.createSteeringRule?.(input);
+                  await reloadSteeringState();
+                  notify(`Saved [${input.category}] steering rule.`);
+                }}
+                onUpdate={async (id, patch) => {
+                  await window.studioApi?.updateSteeringRule?.(id, patch);
+                  await reloadSteeringState();
+                }}
+                onDelete={async (id) => {
+                  await window.studioApi?.deleteSteeringRule?.(id);
+                  await reloadSteeringState();
+                  notify('Deleted steering rule.');
+                }}
+              />
+            </div>
           )}
 
           {/* TAB 5: NEIGHBORHOOD FEED (PULL FEDERATION) */}
@@ -6364,11 +6422,15 @@ export const App: React.FC = () => {
                                         You
                                       </span>
                                     ) : (
-                                      entry.verifiedSignature && (
-                                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono">
-                                          ✓ Verified DID Signature
-                                        </span>
-                                      )
+                                      <TrustBadge
+                                        level={
+                                          classifyTrustLevel({
+                                            kind: 'peer',
+                                            verifiedSignature: entry.verifiedSignature,
+                                          }).level
+                                        }
+                                        compact
+                                      />
                                     )}
                                     {feedRanking.mode === 'ranked' && scoreBreakdownById.get(entry.id) && (
                                       <FeedScoreBadge
@@ -7144,10 +7206,39 @@ export const App: React.FC = () => {
                     <HeldChangesPanel
                       changes={heldChanges}
                       onPreview={() => setActiveTab('preview')}
+                      onReviewAndSteer={() => {
+                        void reloadSteeringState();
+                        setSteeringModalOpen(true);
+                      }}
                       onRelease={releaseHeldChanges}
                       onKeepHolding={() => setHeldPanelOpen(false)}
                     />
                   )}
+                  <DraftSteeringModal
+                    open={steeringModalOpen}
+                    items={bundle.items.items}
+                    personaId={activePersonaId}
+                    webringHubApi={webringHubApi}
+                    webringHubs={webringHubs}
+                    existingAnnotations={draftAnnotations}
+                    onClose={() => setSteeringModalOpen(false)}
+                    onRequestRevision={async ({ draftId, annotations }) => {
+                      await window.studioApi?.saveDraftAnnotationsBatch?.({
+                        draftId,
+                        annotations: annotations as Array<{
+                          category: SteeringCategory;
+                          targetSnippet: string;
+                          feedback: string;
+                          instruction: string;
+                        }>,
+                      });
+                      await reloadSteeringState();
+                      notify(
+                        `Saved ${annotations.length} steering critique(s) for revision. Your agent can fetch them via MCP.`
+                      );
+                    }}
+                    onRelease={releaseHeldChanges}
+                  />
                   <div id="auto-publish-card" className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                     <label className="flex items-center gap-2 text-sm font-semibold">
                       <input
@@ -11520,6 +11611,16 @@ git push -u origin main --force`}
                   onCreateWorkspace={handleCreateWorkspace}
                   onUpdateWorkspace={handleUpdateWorkspace}
                   onDeleteWorkspace={handleDeleteWorkspace}
+                  onApplyGuildPreset={async (input) => {
+                    const res = await window.studioApi?.applyGuildPreset?.(input);
+                    await refreshStudioData();
+                    if (res) {
+                      const extra = res.createdPersonas.length
+                        ? ` (+${res.createdPersonas.length} companion personas)`
+                        : '';
+                      notify(`Created ${res.presetName} Workspace${extra}.`);
+                    }
+                  }}
                 />
               </div>
             ) : (

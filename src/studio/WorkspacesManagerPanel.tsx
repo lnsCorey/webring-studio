@@ -21,6 +21,7 @@ import {
   WorkspaceScopedMcpTokenSummary,
   WorkspaceSummary,
 } from '../shared/schema';
+import { GUILD_PRESETS, GuildPresetId } from '../shared/guildPresets';
 
 const INTENTS: WorkspaceIntent[] = ['social', 'agent-dev', 'community', 'hobby', 'custom'];
 
@@ -102,6 +103,12 @@ export function WorkspacesManagerSection(props: {
     workspaceId: string,
     options: { deleteExclusivePersonas?: boolean }
   ) => Promise<void>;
+  onApplyGuildPreset?: (input: {
+    presetId: GuildPresetId;
+    createWorkspace?: boolean;
+    workspaceName?: string;
+    createCompanionPersonas?: boolean;
+  }) => Promise<void>;
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -537,6 +544,42 @@ export function WorkspacesManagerSection(props: {
           <Plus className="w-3.5 h-3.5" />
           Create New Workspace
         </h4>
+
+        {props.onApplyGuildPreset && (
+          <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Quick-start from a Knowledge Guild Preset
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {GUILD_PRESETS.filter((p) => p.id !== 'personal-web').map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={creating}
+                  onClick={async () => {
+                    setCreating(true);
+                    try {
+                      await props.onApplyGuildPreset!({
+                        presetId: preset.id,
+                        createWorkspace: true,
+                        createCompanionPersonas: preset.id === 'ttrpg-guild',
+                      });
+                    } finally {
+                      setCreating(false);
+                    }
+                  }}
+                  className="text-left p-2.5 rounded-lg bg-slate-950 hover:bg-indigo-950/40 border border-slate-800 hover:border-indigo-500/40 transition space-y-0.5 disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-white">{preset.name}</span>
+                    <span className="text-[10px] text-indigo-300 font-semibold">{preset.badge}</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug">{preset.tagline}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label className="block text-[11px] text-slate-400 mb-1">Workspace Name *</label>
