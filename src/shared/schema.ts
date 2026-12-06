@@ -948,11 +948,75 @@ export interface CompleteSiteBundle {
 }
 
 /**
+ * Local Studio Workspace (strictly local to Webring Studio; never exported to public static sites).
+ * Personas can belong to 0, 1, or multiple Workspaces (M:N membership).
+ */
+export type WorkspaceIntent = 'social' | 'agent-dev' | 'community' | 'hobby' | 'custom';
+
+export const WORKSPACE_INTENT_LABELS: Record<WorkspaceIntent, string> = {
+  social: 'Social Media',
+  'agent-dev': 'Agent Dev',
+  community: 'Community',
+  hobby: 'Hobby & Personal',
+  custom: 'Custom',
+};
+
+export const WORKSPACE_COLORS = [
+  '#6366f1', // indigo
+  '#10b981', // emerald
+  '#f59e0b', // amber
+  '#ec4899', // pink
+  '#06b6d4', // cyan
+  '#a855f7', // purple
+  '#f97316', // orange
+  '#3b82f6', // blue
+] as const;
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  description?: string;
+  intent: WorkspaceIntent;
+  color: string;
+  lastActivePersonaId?: string;
+  createdAt: string;
+  personaCount: number;
+}
+
+export interface CreateWorkspaceInput {
+  name: string;
+  description?: string;
+  intent?: WorkspaceIntent;
+  color?: string;
+  /** Optional persona IDs to include in the new workspace (personas keep any other workspace memberships). */
+  memberPersonaIds?: string[];
+}
+
+export interface UpdateWorkspaceInput {
+  name?: string;
+  description?: string;
+  intent?: WorkspaceIntent;
+  color?: string;
+  /** Optional full set of persona IDs that should be members of this workspace. */
+  memberPersonaIds?: string[];
+}
+
+export interface WorkspaceScopedMcpTokenSummary {
+  id: string;
+  workspaceId: string;
+  label: string;
+  createdAt: string;
+  /** Non-secret prefix/suffix hint for UI display (never the full secret). */
+  tokenHint: string;
+}
+
+/**
  * Local Studio Persona Summary (Strict Compartmentalization)
  */
 export interface PersonaSummary {
   id: string;
   label: string;          // Internal Studio nickname (never exported in public JSON)
+  workspaceIds: string[]; // Local Studio Workspace memberships (0 or more; never exported in public JSON)
   displayName: string;
   handle: string;
   siteUrl: string;
@@ -975,6 +1039,8 @@ export interface PersonaSummary {
 export interface CreatePersonaInput {
   label: string;
   displayName: string;
+  /** Optional local Workspace IDs to assign the new persona to (defaults to active workspace if one is active, else []). */
+  workspaceIds?: string[];
   siteUrl?: string;
   handle?: string;
   tagline?: string;

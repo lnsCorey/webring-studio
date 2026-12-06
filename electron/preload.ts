@@ -3,6 +3,15 @@ import { WebringDeepLinkAction } from '../src/shared/schema';
 
 contextBridge.exposeInMainWorld('studioApi', {
   getBundle: () => ipcRenderer.invoke('studio:get-bundle'),
+  listWorkspaces: () => ipcRenderer.invoke('studio:list-workspaces'),
+  createWorkspace: (input: unknown) => ipcRenderer.invoke('studio:create-workspace', input),
+  updateWorkspace: (workspaceId: string, patch: unknown) =>
+    ipcRenderer.invoke('studio:update-workspace', workspaceId, patch),
+  switchWorkspace: (workspaceId: string | null) => ipcRenderer.invoke('studio:switch-workspace', workspaceId),
+  setPersonaWorkspaces: (personaId: string, workspaceIds: string[]) =>
+    ipcRenderer.invoke('studio:set-persona-workspaces', personaId, workspaceIds),
+  deleteWorkspace: (workspaceId: string, options?: unknown) =>
+    ipcRenderer.invoke('studio:delete-workspace', workspaceId, options),
   listPersonas: () => ipcRenderer.invoke('studio:list-personas'),
   createPersona: (input: unknown) => ipcRenderer.invoke('studio:create-persona', input),
   switchPersona: (personaId: string) => ipcRenderer.invoke('studio:switch-persona', personaId),
@@ -193,6 +202,12 @@ contextBridge.exposeInMainWorld('studioApi', {
   resolveMcpApproval: (id: string, approved: boolean) =>
     ipcRenderer.invoke('studio:resolve-mcp-approval', id, approved),
   denyAllMcpApprovals: () => ipcRenderer.invoke('studio:deny-all-mcp-approvals'),
+  mcpListWorkspaceTokens: (workspaceId?: string) =>
+    ipcRenderer.invoke('studio:mcp-list-workspace-tokens', workspaceId),
+  mcpCreateWorkspaceToken: (workspaceId: string, label?: string) =>
+    ipcRenderer.invoke('studio:mcp-create-workspace-token', workspaceId, label),
+  mcpRevokeWorkspaceToken: (tokenId: string) =>
+    ipcRenderer.invoke('studio:mcp-revoke-workspace-token', tokenId),
   // An agent's request was queued for approval (shows the approval modal)
   onMcpApprovalRequested: (cb: (approval: unknown) => void) => {
     const listener = (_e: unknown, approval: unknown) => cb(approval);
