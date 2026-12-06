@@ -1,7 +1,9 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
-import { WebringMcpServer, JsonRpcRequest } from './mcpServer';
+import { WebringMcpServer, JsonRpcRequest, McpAuthScope } from './mcpServer';
+import { KeyCipher, openSecret, sealSecret } from '../security/keyVault';
+import { WorkspaceScopedMcpTokenSummary } from '../../src/shared/schema';
 
 export interface McpHttpServerStatus {
   running: boolean;
@@ -16,16 +18,31 @@ export interface McpHttpServerStatus {
    * up in logs and history). Left out of /mcp/health.
    */
   accessToken?: string;
+  /** Non-secret summaries of any workspace-scoped MCP tokens. */
+  workspaceTokens?: WorkspaceScopedMcpTokenSummary[];
 }
 
 export interface McpHttpServerOptions {
   /** JSON file that keeps the port and access token stable across restarts. */
   settingsPath?: string;
+  /** OS keychain cipher for sealing workspace-scoped tokens at rest. */
+  keyCipher?: KeyCipher;
+}
+
+interface StoredWorkspaceTokenRecord {
+  id: string;
+  workspaceId: string;
+  label: string;
+  /** Sealed via KeyCipher when available (`enc:v1:...`), else plaintext inside mode-0600 file. */
+  token: string;
+  tokenHint: string;
+  createdAt: string;
 }
 
 interface StoredHttpSettings {
   port?: number;
   token: string;
+  workspaceTokens?: StoredWorkspaceTokenRecord[];
 }
 
 /**
@@ -47,15 +64,96 @@ export class McpHttpServer {
     const { settingsPath } = this.options;
     if (settingsPath && fs.existsSync(settingsPath)) {
       try {
-        const stored = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Partial<StoredHttpSettings>;
+        const stored = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Partial<StoredHttpSettings> & {
+          projectTokens?: Array<Partial<StoredWorkspaceTokenRecord> & { projectId?: string }>;
+        };
         if (typeof stored.token === 'string' && stored.token.length >= 32) {
-          return { token: stored.token, port: typeof stored.port === 'number' ? stored.port : undefined };
+          const rawTokens = Array.isArray(stored.workspaceTokens)
+            ? stored.workspaceTokens
+            : Array.isArray(stored.projectTokens)
+              ? stored.projectTokens.map((t) => ({ ...t, workspaceId: t.workspaceId || t.projectId }))
+              : [];
+          const workspaceTokens = rawTokens.filter(
+            (t): t is StoredWorkspaceTokenRecord =>
+              Boolean(
+                t &&
+                  typeof t.id === 'string' &&
+                  typeof t.workspaceId === 'string' &&
+                  typeof t.token === 'string' &&
+                  t.token.length >= 16
+              )
+          );
+          return {
+            token: stored.token,
+            port: typeof stored.port === 'number' ? stored.port : undefined,
+            workspaceTokens,
+          };
         }
       } catch {
         // Regenerate below
       }
     }
-    return { token: crypto.randomBytes(32).toString('hex') };
+    return { token: crypto.randomBytes(32).toString('hex'), workspaceTokens: [] };
+  }
+
+  public listWorkspaceTokens(workspaceId?: string): WorkspaceScopedMcpTokenSummary[] {
+    const all = this.settings.workspaceTokens || [];
+    const filtered = workspaceId ? all.filter((t) => t.workspaceId === workspaceId) : all;
+    return filtered.map((t) => ({
+      id: t.id,
+      workspaceId: t.workspaceId,
+      label: t.label,
+      createdAt: t.createdAt,
+      tokenHint: t.tokenHint,
+    }));
+  }
+
+  public createWorkspaceToken(
+    workspaceId: string,
+    label?: string
+  ): { summary: WorkspaceScopedMcpTokenSummary; accessToken: string } {
+    const wid = String(workspaceId || '').trim();
+    if (!wid) throw new Error('workspaceId is required.');
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const id = `wtok-${crypto.randomBytes(4).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+    const tokenHint = `${rawToken.slice(0, 6)}…${rawToken.slice(-4)}`;
+    const sealed = sealSecret(rawToken, this.options.keyCipher);
+    const record: StoredWorkspaceTokenRecord = {
+      id,
+      workspaceId: wid,
+      label: (label || '').trim().slice(0, 80) || 'Workspace Agent Token',
+      token: sealed,
+      tokenHint,
+      createdAt,
+    };
+    if (!this.settings.workspaceTokens) this.settings.workspaceTokens = [];
+    this.settings.workspaceTokens.push(record);
+    this.saveSettings();
+    return {
+      summary: { id, workspaceId: wid, label: record.label, createdAt, tokenHint },
+      accessToken: rawToken,
+    };
+  }
+
+  public revokeWorkspaceToken(tokenId: string): boolean {
+    if (!this.settings.workspaceTokens) return false;
+    const before = this.settings.workspaceTokens.length;
+    this.settings.workspaceTokens = this.settings.workspaceTokens.filter((t) => t.id !== tokenId);
+    if (this.settings.workspaceTokens.length !== before) {
+      this.saveSettings();
+      return true;
+    }
+    return false;
+  }
+
+  public revokeTokensForWorkspace(workspaceId: string): number {
+    if (!this.settings.workspaceTokens) return 0;
+    const before = this.settings.workspaceTokens.length;
+    this.settings.workspaceTokens = this.settings.workspaceTokens.filter((t) => t.workspaceId !== workspaceId);
+    const removed = before - this.settings.workspaceTokens.length;
+    if (removed > 0) this.saveSettings();
+    return removed;
   }
 
   private saveSettings(): void {
@@ -92,7 +190,8 @@ export class McpHttpServer {
       const srv = http.createServer(async (req, res) => {
         const urlObj = new URL(req.url || '/', `http://127.0.0.1:${this.port || 80}`);
         const origin = req.headers.origin;
-        const hasToken = this.hasValidToken(req);
+        const authScope = this.resolveAuthScope(req);
+        const hasToken = authScope !== null;
 
         // A CORS preflight can't carry the Authorization header: answer it (it reveals nothing)
         // so browser-context clients can send the real request, which still needs the token
@@ -169,7 +268,7 @@ export class McpHttpServer {
             if (Array.isArray(parsed)) {
               const responses = [];
               for (const item of parsed) {
-                const r = await this.mcpServer.handleJsonRpc(item as JsonRpcRequest);
+                const r = await this.mcpServer.handleJsonRpc(item as JsonRpcRequest, authScope || undefined);
                 if (r) responses.push(r);
               }
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -177,7 +276,10 @@ export class McpHttpServer {
               return;
             }
 
-            const rpcResponse = await this.mcpServer.handleJsonRpc(parsed as JsonRpcRequest);
+            const rpcResponse = await this.mcpServer.handleJsonRpc(
+              parsed as JsonRpcRequest,
+              authScope || undefined
+            );
 
             // Also broadcast over SSE if an SSE client is listening on /mcp/message
             if (urlObj.pathname === '/mcp/message' && rpcResponse) {
@@ -231,12 +333,35 @@ export class McpHttpServer {
   /**
    * The token comes only in `Authorization: Bearer <token>`. A `?token=` in the URL isn't
    * accepted: URLs end up in logs, shell history and process lists.
+   * Returns `{ scope: 'global' }` for the app-wide token, `{ scope: 'project', projectId, tokenId }`
+   * for a project-scoped token, or `null` if invalid.
    */
-  private hasValidToken(req: http.IncomingMessage): boolean {
-    const supplied = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1]?.trim() || '';
-    const expected = Buffer.from(this.settings.token);
+  public resolveBearerToken(authHeader?: string): McpAuthScope | null {
+    const supplied = /^Bearer\s+(.+)$/i.exec(authHeader || '')?.[1]?.trim() || '';
+    if (!supplied) return null;
     const given = Buffer.from(supplied);
-    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+
+    const expectedGlobal = Buffer.from(this.settings.token);
+    if (given.length === expectedGlobal.length && crypto.timingSafeEqual(given, expectedGlobal)) {
+      return { scope: 'global' };
+    }
+
+    for (const wt of this.settings.workspaceTokens || []) {
+      try {
+        const plain = openSecret(wt.token, this.options.keyCipher);
+        const expected = Buffer.from(plain);
+        if (given.length === expected.length && crypto.timingSafeEqual(given, expected)) {
+          return { scope: 'workspace', workspaceId: wt.workspaceId, tokenId: wt.id };
+        }
+      } catch {
+        // Skip unreadable sealed token
+      }
+    }
+    return null;
+  }
+
+  private resolveAuthScope(req: http.IncomingMessage): McpAuthScope | null {
+    return this.resolveBearerToken(req.headers.authorization);
   }
 
   private rejectNonAgentRequest(
@@ -288,6 +413,7 @@ export class McpHttpServer {
       endpointUrl: running ? `http://127.0.0.1:${this.port}/mcp` : '',
       sseUrl: running ? `http://127.0.0.1:${this.port}/mcp/sse` : '',
       accessToken: running ? this.settings.token : '',
+      workspaceTokens: this.listWorkspaceTokens(),
       toolCount: this.mcpServer.getTools().length,
       resourceCount: this.mcpServer.getResources().length,
       promptCount: this.mcpServer.getPrompts().length,

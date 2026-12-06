@@ -87,7 +87,9 @@ protocol.registerSchemesAsPrivileged([
 ]);
 import {
   CreatePersonaInput,
+  CreateWorkspaceInput,
   ModerationAction,
+  UpdateWorkspaceInput,
   parseFriendNoticeUri,
   parseRingRequestUri,
   parseWebringUri,
@@ -417,13 +419,14 @@ function createTray() {
 
 async function initServices() {
   const userDataDir = app.getPath('userData');
-  // Seal each persona's Ed25519 private key with the OS keychain while the app is running
+  // Seal each persona's Ed25519 private key and project-scoped MCP tokens with the OS keychain
+  const osKeyCipher = {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plainText: string) => safeStorage.encryptString(plainText),
+    decrypt: (cipherText: Buffer) => safeStorage.decryptString(cipherText),
+  };
   personaManager = new PersonaManager(userDataDir, {
-    keyCipher: {
-      isAvailable: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (plainText) => safeStorage.encryptString(plainText),
-      decrypt: (cipherText) => safeStorage.decryptString(cipherText),
-    },
+    keyCipher: osKeyCipher,
   });
   // A secret saved without the keychain (with consent) shows the security banner at once
   onKeyVaultFallback(() => pushSecurityStatus(true));
@@ -537,6 +540,7 @@ async function initServices() {
 
   mcpHttpServer = new McpHttpServer(webringMcpServer, {
     settingsPath: path.join(userDataDir, 'mcp-http.json'),
+    keyCipher: osKeyCipher,
   });
   await mcpHttpServer.start(0);
 }
@@ -827,9 +831,13 @@ function registerIpcHandlers() {
     const bundle = ctx.db.buildSignedSiteBundle();
     const publishedBundle = ctx.db.buildSignedSiteBundle({ publish: true });
     const personaList = personaManager.listPersonas();
+    const workspaceList = personaManager.listWorkspaces();
     const profileWithSettings = ctx.db.getProfile();
     const curatedFeed = ctx.db.getCuratedNetworkFeed();
     return {
+      activeWorkspaceId: workspaceList.activeWorkspaceId,
+      activeWorkspaceHasPersonas: workspaceList.activeWorkspaceHasPersonas,
+      workspaces: workspaceList.workspaces,
       activePersonaId: personaList.activePersonaId,
       personas: personaList.personas,
       bundle,
@@ -897,6 +905,48 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:set-feed-retention', (_e, days: number) => {
     return personaManager.getActiveContext().db.setFeedRetentionDays(Number(days));
   });
+
+  ipcMain.handle('studio:list-workspaces', () => {
+    return personaManager.listWorkspaces();
+  });
+
+  ipcMain.handle('studio:create-workspace', async (_e, input: CreateWorkspaceInput) => {
+    const result = personaManager.createWorkspace(input);
+    await applyWindowProxy();
+    return result;
+  });
+
+  ipcMain.handle('studio:update-workspace', async (_e, workspaceId: string, patch: UpdateWorkspaceInput) => {
+    const result = personaManager.updateWorkspace(String(workspaceId || ''), patch || {});
+    await applyWindowProxy();
+    return result;
+  });
+
+  ipcMain.handle('studio:switch-workspace', async (_e, workspaceId: string | null) => {
+    const result = personaManager.switchWorkspace(workspaceId ? String(workspaceId) : null);
+    await applyWindowProxy();
+    return result;
+  });
+
+  ipcMain.handle('studio:set-persona-workspaces', async (_e, personaId: string, workspaceIds: string[]) => {
+    const result = personaManager.setPersonaWorkspaces(
+      String(personaId || ''),
+      Array.isArray(workspaceIds) ? workspaceIds.map(String) : []
+    );
+    await applyWindowProxy();
+    return result;
+  });
+
+  ipcMain.handle(
+    'studio:delete-workspace',
+    async (_e, workspaceId: string, options?: { deleteExclusivePersonas?: boolean }) => {
+      const wid = String(workspaceId || '');
+      const result = personaManager.deleteWorkspace(wid, options || {});
+      mcpHttpServer?.revokeTokensForWorkspace(wid);
+      await applyWindowProxy();
+      return result;
+    }
+  );
 
   ipcMain.handle('studio:list-personas', () => {
     return personaManager.listPersonas();
@@ -1857,6 +1907,21 @@ function registerIpcHandlers() {
     return await webringMcpServer.resolveApproval(String(id), approved === true);
   });
   ipcMain.handle('studio:deny-all-mcp-approvals', () => ({ denied: webringMcpServer.denyAllApprovals() }));
+
+  ipcMain.handle('studio:mcp-list-workspace-tokens', (_e, workspaceId?: string) => {
+    return mcpHttpServer.listWorkspaceTokens(workspaceId ? String(workspaceId) : undefined);
+  });
+
+  ipcMain.handle('studio:mcp-create-workspace-token', (_e, workspaceId: string, label?: string) => {
+    const wid = String(workspaceId || '').trim();
+    const exists = personaManager.listWorkspaces().workspaces.some((w) => w.id === wid);
+    if (!exists) throw new Error(`Workspace "${wid}" not found.`);
+    return mcpHttpServer.createWorkspaceToken(wid, label);
+  });
+
+  ipcMain.handle('studio:mcp-revoke-workspace-token', (_e, tokenId: string) => {
+    return { revoked: mcpHttpServer.revokeWorkspaceToken(String(tokenId || '')) };
+  });
 
   // Developer builds only: run an MCP tool from the MCP tab as an agent would (same tiers,
   // read-only mode and approval modal). Packaged builds have no way for the window to call tools.

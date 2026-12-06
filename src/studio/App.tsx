@@ -5,6 +5,7 @@ import {
   albumIsPosted,
   CompleteSiteBundle,
   CreatePersonaInput,
+  CreateWorkspaceInput,
   EndorsementItem,
   FriendConnection,
   FriendVisibility,
@@ -17,11 +18,19 @@ import {
   SharedItem,
   SharedItemType,
   siteUrlToDidWeb,
+  UpdateWorkspaceInput,
   WEBRING_SCHEMA_VERSION,
   WebringDeepLinkAction,
   WebringMembership,
+  WorkspaceScopedMcpTokenSummary,
+  WorkspaceSummary,
   THEME_LABELS,
 } from '../shared/schema';
+import {
+  WorkspaceContextBar,
+  WorkspacesManagerSection,
+  WorkspaceScopedTokensPanel,
+} from './WorkspacesManagerPanel';
 import { SiteDesignPanel } from './SiteDesignPanel';
 import { ItemEdit, ItemEditor } from './ItemEditor';
 import { HorizontalTabs } from './HorizontalTabs';
@@ -554,6 +563,9 @@ declare global {
   interface Window {
     studioApi?: {
       getBundle: () => Promise<{
+        activeWorkspaceId?: string | null;
+        activeWorkspaceHasPersonas?: boolean;
+        workspaces?: WorkspaceSummary[];
         activePersonaId: string;
         personas: PersonaSummary[];
         bundle: CompleteSiteBundle;
@@ -581,6 +593,58 @@ declare global {
         mutualFriendUrls?: string[];
         proxySettings?: { enabled: boolean; proxyUrl: string };
         keyRotations?: KeyRotationCertificate[];
+      }>;
+      listWorkspaces?: () => Promise<{
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+      }>;
+      createWorkspace?: (input: CreateWorkspaceInput) => Promise<{
+        created: WorkspaceSummary;
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+        activePersonaId: string;
+        personas: PersonaSummary[];
+      }>;
+      updateWorkspace?: (
+        workspaceId: string,
+        patch: UpdateWorkspaceInput
+      ) => Promise<{
+        updated: WorkspaceSummary;
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+        activePersonaId: string;
+        personas: PersonaSummary[];
+      }>;
+      switchWorkspace?: (workspaceId: string | null) => Promise<{
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+        activePersonaId: string;
+        personas: PersonaSummary[];
+      }>;
+      setPersonaWorkspaces?: (
+        personaId: string,
+        workspaceIds: string[]
+      ) => Promise<{
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+        activePersonaId: string;
+        personas: PersonaSummary[];
+      }>;
+      deleteWorkspace?: (
+        workspaceId: string,
+        options?: { deleteExclusivePersonas?: boolean }
+      ) => Promise<{
+        removedPersonaIds: string[];
+        activeWorkspaceId: string | null;
+        activeWorkspaceHasPersonas: boolean;
+        workspaces: WorkspaceSummary[];
+        activePersonaId: string;
+        personas: PersonaSummary[];
       }>;
       listPersonas: () => Promise<{
         activePersonaId: string;
@@ -917,6 +981,7 @@ declare global {
           endpointUrl: string;
           sseUrl: string;
           accessToken?: string;
+          workspaceTokens?: WorkspaceScopedMcpTokenSummary[];
           toolCount: number;
           resourceCount: number;
           promptCount: number;
@@ -960,6 +1025,12 @@ declare global {
         approved: boolean
       ) => Promise<{ ok: boolean; approval?: unknown; result?: unknown; error?: string }>;
       denyAllMcpApprovals?: () => Promise<{ denied: number }>;
+      mcpListWorkspaceTokens?: (workspaceId?: string) => Promise<WorkspaceScopedMcpTokenSummary[]>;
+      mcpCreateWorkspaceToken?: (
+        workspaceId: string,
+        label?: string
+      ) => Promise<{ summary: WorkspaceScopedMcpTokenSummary; accessToken: string }>;
+      mcpRevokeWorkspaceToken?: (tokenId: string) => Promise<{ revoked: boolean }>;
       onMcpApprovalRequested?: (cb: (approval: McpApprovalView) => void) => () => void;
       devRunMcpTool?: (
         toolName: string,
@@ -1168,7 +1239,13 @@ export const App: React.FC = () => {
   /** Personas the wizard has already opened for by itself this session */
   const setupAutoOpened = useRef(new Set<string>());
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [activeWorkspaceHasPersonas, setActiveWorkspaceHasPersonas] = useState<boolean>(true);
   const [showPersonaModal, setShowPersonaModal] = useState(false);
+  const [personaModalTab, setPersonaModalTab] = useState<'personas' | 'workspaces'>('personas');
+  const [personaModalScope, setPersonaModalScope] = useState<'active' | 'all'>('active');
+  const [showAllWorkspaceSchedules, setShowAllWorkspaceSchedules] = useState(false);
   const [newPersonaLabel, setNewPersonaLabel] = useState('');
   const [newPersonaDisplayName, setNewPersonaDisplayName] = useState('');
   const [newPersonaSiteUrl, setNewPersonaSiteUrl] = useState('');
@@ -1416,6 +1493,7 @@ export const App: React.FC = () => {
       endpointUrl: string;
       sseUrl: string;
       accessToken?: string;
+      workspaceTokens?: WorkspaceScopedMcpTokenSummary[];
       toolCount: number;
       resourceCount: number;
       promptCount: number;
@@ -1724,6 +1802,15 @@ export const App: React.FC = () => {
     void reloadWebringHubs();
     void reloadBlueskyState();
     const data = await window.studioApi.getBundle();
+    if (data.activeWorkspaceId !== undefined) {
+      setActiveWorkspaceId(data.activeWorkspaceId);
+    }
+    if (typeof data.activeWorkspaceHasPersonas === 'boolean') {
+      setActiveWorkspaceHasPersonas(data.activeWorkspaceHasPersonas);
+    }
+    if (data.workspaces) {
+      setWorkspaces(data.workspaces);
+    }
     if (data.activePersonaId) {
       setActivePersonaId(data.activePersonaId);
     }
@@ -1833,6 +1920,56 @@ export const App: React.FC = () => {
     // Only entering and leaving the Preview tab matter here
   }, [activeTab]);
 
+  const handleSwitchWorkspace = async (workspaceId: string | null) => {
+    if (!window.studioApi?.switchWorkspace || workspaceId === activeWorkspaceId) return;
+    await window.studioApi.switchWorkspace(workspaceId);
+    setSelectedAlbumId('');
+    setEditingFriendId(null);
+    setEditingItemId(null);
+    setEditingRingId(null);
+    setTestExportResult(null);
+    setPreviewRenderMode('studio');
+    await refreshStudioData();
+    const target = workspaceId ? workspaces.find((w) => w.id === workspaceId) : null;
+    notify(target ? `Switched to workspace "${target.name}".` : 'Showing All Personas.');
+  };
+
+  const handleCreateWorkspace = async (input: CreateWorkspaceInput) => {
+    if (!window.studioApi?.createWorkspace) return;
+    const res = await window.studioApi.createWorkspace(input);
+    await refreshStudioData();
+    notify(`Created workspace "${res.created.name}".`);
+  };
+
+  const handleUpdateWorkspace = async (workspaceId: string, patch: UpdateWorkspaceInput) => {
+    if (!window.studioApi?.updateWorkspace) return;
+    const res = await window.studioApi.updateWorkspace(workspaceId, patch);
+    await refreshStudioData();
+    notify(`Updated workspace "${res.updated.name}".`);
+  };
+
+  const handleDeleteWorkspace = async (
+    workspaceId: string,
+    options: { deleteExclusivePersonas?: boolean }
+  ) => {
+    if (!window.studioApi?.deleteWorkspace) return;
+    const target = workspaces.find((w) => w.id === workspaceId);
+    await window.studioApi.deleteWorkspace(workspaceId, options);
+    await refreshStudioData();
+    void reloadMcpInfo();
+    notify(`Removed workspace "${target?.name || workspaceId}".`);
+  };
+
+  const handleTogglePersonaWorkspace = async (persona: PersonaSummary, workspaceId: string) => {
+    if (!window.studioApi?.setPersonaWorkspaces) return;
+    const current = persona.workspaceIds || [];
+    const next = current.includes(workspaceId)
+      ? current.filter((id) => id !== workspaceId)
+      : [...current, workspaceId];
+    await window.studioApi.setPersonaWorkspaces(persona.id, next);
+    await refreshStudioData();
+  };
+
   const handleSwitchPersona = async (personaId: string) => {
     if (!window.studioApi || personaId === activePersonaId) return;
     await window.studioApi.switchPersona(personaId);
@@ -1855,6 +1992,7 @@ export const App: React.FC = () => {
     const res = await window.studioApi.createPersona({
       label: newPersonaLabel.trim(),
       displayName: newPersonaDisplayName.trim(),
+      workspaceIds: activeWorkspaceId ? [activeWorkspaceId] : [],
       siteUrl: newPersonaSiteUrl.trim() || undefined,
       tagline: newPersonaTagline.trim() || undefined,
       theme: newPersonaTheme,
@@ -3763,66 +3901,115 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Active Persona Switcher (Strict Compartmentalization) */}
-        <div className="p-2.5 border-b border-slate-800 bg-slate-950/60 space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1">
-              <Layers className="w-3 h-3" />
-              Active Persona ({personas.length || 1})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowPersonaModal(true)}
-              className="text-[11px] px-2 py-0.5 rounded-md bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 font-semibold transition flex items-center gap-1"
-              title="Create or manage compartmentalized online personas"
-            >
-              <Plus className="w-3 h-3" />
-              Personas
-            </button>
-          </div>
+        {/* Workspace Context Bar (progressive disclosure: shown when 1+ Workspaces exist) */}
+        <WorkspaceContextBar
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          totalPersonaCount={personas.length}
+          onSwitchWorkspace={handleSwitchWorkspace}
+          onOpenManageWorkspaces={() => {
+            setPersonaModalTab('workspaces');
+            setShowPersonaModal(true);
+          }}
+        />
 
-          {personas.length > 1 ? (
-            <select
-              aria-label="Switch Active Persona"
-              value={activePersonaId}
-              onChange={(e) => handleSwitchPersona(e.target.value)}
-              className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500"
-            >
-              {personas.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} — {p.displayName}
-                </option>
-              ))}
-            </select>
-          ) : null}
-
-          <div
-            onClick={() => setShowPersonaModal(true)}
-            className="p-1.5 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition flex items-center gap-2"
-            title="Click to switch or create another compartmentalized persona"
-          >
-            <img
-              src={
-                bundle.profile.avatarUrl
-                  ? personaMediaSrc(activePersonaId, bundle.profile.avatarUrl)
-                  : localAvatarDataUri(bundle.profile.siteUrl || bundle.profile.displayName)
-              }
-              alt={bundle.profile.displayName}
-              className="w-7 h-7 rounded-md object-cover border border-slate-700 shrink-0"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-white truncate">
-                  {bundle.profile.displayName}
+        {/* Active Persona Switcher (Strict Compartmentalization, scoped to Active Workspace) */}
+        {(() => {
+          const activeWs = activeWorkspaceId
+            ? workspaces.find((w) => w.id === activeWorkspaceId) || null
+            : null;
+          const scopedPersonas = activeWorkspaceId
+            ? personas.filter((p) => (p.workspaceIds || []).includes(activeWorkspaceId))
+            : personas;
+          return (
+            <div className="p-2.5 border-b border-slate-800 bg-slate-950/60 space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1">
+                  <Layers className="w-3 h-3" />
+                  Active Persona ({scopedPersonas.length})
                 </span>
-                <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-medium truncate">
-                  {personas.find((p) => p.id === activePersonaId)?.label || 'Primary'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPersonaModalTab('personas');
+                    setShowPersonaModal(true);
+                  }}
+                  className="text-[11px] px-2 py-0.5 rounded-md bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 font-semibold transition flex items-center gap-1"
+                  title="Create or manage compartmentalized online personas and workspaces"
+                >
+                  <Plus className="w-3 h-3" />
+                  Personas
+                </button>
               </div>
-              <p className="text-[10px] text-slate-400 font-mono truncate">{bundle.profile.did}</p>
+
+              {!activeWorkspaceHasPersonas && activeWs ? (
+                <div className="p-2 rounded-lg bg-slate-900 border border-dashed border-slate-700 text-[11px] text-slate-300 space-y-1.5">
+                  <p className="text-slate-400">
+                    No personas in <strong>{activeWs.name}</strong> yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPersonaModalTab('workspaces');
+                      setShowPersonaModal(true);
+                    }}
+                    className="w-full py-1 px-2 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-[11px]"
+                  >
+                    + Assign or Create Persona
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {scopedPersonas.length > 1 ? (
+                    <select
+                      aria-label="Switch Active Persona"
+                      value={activePersonaId}
+                      onChange={(e) => handleSwitchPersona(e.target.value)}
+                      className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500"
+                    >
+                      {scopedPersonas.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} — {p.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+
+                  <div
+                    onClick={() => {
+                      setPersonaModalTab('personas');
+                      setShowPersonaModal(true);
+                    }}
+                    style={activeWs?.color ? { borderColor: `${activeWs.color}55` } : undefined}
+                    className="p-1.5 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition flex items-center gap-2"
+                    title="Click to switch or create another compartmentalized persona"
+                  >
+                    <img
+                      src={
+                        bundle.profile.avatarUrl
+                          ? personaMediaSrc(activePersonaId, bundle.profile.avatarUrl)
+                          : localAvatarDataUri(bundle.profile.siteUrl || bundle.profile.displayName)
+                      }
+                      alt={bundle.profile.displayName}
+                      className="w-7 h-7 rounded-md object-cover border border-slate-700 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-white truncate">
+                          {bundle.profile.displayName}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-medium truncate">
+                          {personas.find((p) => p.id === activePersonaId)?.label || 'Primary'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 font-mono truncate">{bundle.profile.did}</p>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Scrollable Accordion Navigation */}
         <nav aria-label="Studio navigation" className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
@@ -6414,9 +6601,10 @@ export const App: React.FC = () => {
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
-                                  <p className="text-slate-200 whitespace-pre-line">
-                                    {c.commentary}
-                                  </p>
+                                  <div
+                                    className="studio-prose text-xs text-slate-200"
+                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  />
                                 </div>
                               ))}
                               {myComments.map((c) => (
@@ -6432,9 +6620,10 @@ export const App: React.FC = () => {
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
-                                  <p className="text-slate-200 whitespace-pre-line">
-                                    {c.commentary}
-                                  </p>
+                                  <div
+                                    className="studio-prose text-xs text-slate-200"
+                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  />
                                 </div>
                               ))}
                             </div>
@@ -7016,7 +7205,33 @@ export const App: React.FC = () => {
                     )}
                   </div>
 
-                  {scheduleOverview.personas.length > 1 && (
+                  {scheduleOverview.personas.length > 1 && (() => {
+                    const activeWsIds = activeWorkspaceId
+                      ? new Set(
+                          personas
+                            .filter((p) => (p.workspaceIds || []).includes(activeWorkspaceId))
+                            .map((p) => p.id)
+                        )
+                      : null;
+                    const otherCount = activeWsIds
+                      ? scheduleOverview.personas.filter((p) => !activeWsIds.has(p.personaId)).length
+                      : 0;
+                    const visibleSchedules =
+                      activeWsIds && !showAllWorkspaceSchedules
+                        ? scheduleOverview.personas.filter((p) => activeWsIds.has(p.personaId))
+                        : scheduleOverview.personas;
+                    return (
+                    <div className="space-y-2">
+                      {activeWsIds && otherCount > 0 && (
+                        <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={showAllWorkspaceSchedules}
+                            onChange={(e) => setShowAllWorkspaceSchedules(e.target.checked)}
+                          />
+                          Show schedules across all Workspaces (+{otherCount} outside this Workspace)
+                        </label>
+                      )}
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="text-slate-500 text-left">
@@ -7027,7 +7242,7 @@ export const App: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="text-slate-300">
-                          {scheduleOverview.personas.map((p) => (
+                          {visibleSchedules.map((p) => (
                             <tr key={p.personaId} className="border-t border-slate-800">
                               <td className="py-1.5 pr-3">{p.label}</td>
                               <td className="py-1.5 pr-3">
@@ -7051,7 +7266,9 @@ export const App: React.FC = () => {
                         </tbody>
                       </table>
                     </div>
-                  )}
+                    </div>
+                    );
+                  })()}
 
                   <div className="flex flex-wrap gap-4 text-xs text-slate-300 border-t border-slate-800 pt-4">
                     {(
@@ -8686,6 +8903,27 @@ export const App: React.FC = () => {
                   </pre>
                 </div>
               </div>
+
+              {/* Workspace-Scoped MCP Tokens (Security Boundary) */}
+              {window.studioApi?.mcpCreateWorkspaceToken && (
+                <WorkspaceScopedTokensPanel
+                  workspaces={workspaces}
+                  activeWorkspaceId={activeWorkspaceId}
+                  endpointUrl={mcpInfo?.status?.endpointUrl}
+                  tokens={mcpInfo?.status?.workspaceTokens || []}
+                  onCreateToken={async (workspaceId, label) => {
+                    const res = await window.studioApi!.mcpCreateWorkspaceToken!(workspaceId, label);
+                    await reloadMcpInfo();
+                    return res;
+                  }}
+                  onRevokeToken={async (tokenId) => {
+                    await window.studioApi?.mcpRevokeWorkspaceToken?.(tokenId);
+                    await reloadMcpInfo();
+                    notify('Revoked workspace-scoped MCP token.');
+                  }}
+                  onCopyText={copyTextToClipboard}
+                />
+              )}
 
               {/* Developer tools: dev builds only, and through the same MCP policy as an agent */}
               {mcpInfo?.devTools && (
@@ -11218,6 +11456,73 @@ git push -u origin main --force`}
               </button>
             </div>
 
+            <div className="px-6 pt-3 pb-2 border-b border-slate-800 bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPersonaModalTab('personas')}
+                  className={`px-3 py-1 rounded-md font-semibold transition ${
+                    personaModalTab === 'personas'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Personas ({personas.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPersonaModalTab('workspaces')}
+                  className={`px-3 py-1 rounded-md font-semibold transition ${
+                    personaModalTab === 'workspaces'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Workspaces ({workspaces.length})
+                </button>
+              </div>
+              {personaModalTab === 'personas' && activeWorkspaceId && (
+                <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPersonaModalScope('active')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      personaModalScope === 'active'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {workspaces.find((w) => w.id === activeWorkspaceId)?.name || 'Active Workspace'} (
+                    {personas.filter((p) => (p.workspaceIds || []).includes(activeWorkspaceId)).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPersonaModalScope('all')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      personaModalScope === 'all'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    All Personas ({personas.length})
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {personaModalTab === 'workspaces' ? (
+              <div className="p-6 overflow-y-auto">
+                <WorkspacesManagerSection
+                  workspaces={workspaces}
+                  activeWorkspaceId={activeWorkspaceId}
+                  personas={personas}
+                  onSwitchWorkspace={handleSwitchWorkspace}
+                  onCreateWorkspace={handleCreateWorkspace}
+                  onUpdateWorkspace={handleUpdateWorkspace}
+                  onDeleteWorkspace={handleDeleteWorkspace}
+                />
+              </div>
+            ) : (
             <div className="p-6 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column: Existing Personas List */}
               <div className="lg:col-span-7 space-y-3">
@@ -11259,7 +11564,10 @@ git push -u origin main --force`}
                   );
                 })()}
                 <div className="space-y-3">
-                  {personas.map((p) => {
+                  {(activeWorkspaceId && personaModalScope === 'active'
+                    ? personas.filter((p) => (p.workspaceIds || []).includes(activeWorkspaceId))
+                    : personas
+                  ).map((p) => {
                     const isActive = p.id === activePersonaId;
                     const isEditing = editingPersonaId === p.id;
                     return (
@@ -11381,6 +11689,39 @@ git push -u origin main --force`}
                             DB: {p.dbFileName}
                           </span>
                         </div>
+                        {workspaces.length > 0 && (
+                          <div className="mt-2 pt-2 border-t border-slate-800/60 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-slate-500 mr-0.5">Workspaces:</span>
+                            {workspaces.map((ws) => {
+                              const isMember = (p.workspaceIds || []).includes(ws.id);
+                              return (
+                                <button
+                                  key={ws.id}
+                                  type="button"
+                                  onClick={() => void handleTogglePersonaWorkspace(p, ws.id)}
+                                  title={
+                                    isMember
+                                      ? `Remove ${p.label} from ${ws.name} (DID & data unchanged)`
+                                      : `Add ${p.label} to ${ws.name} (DID & data unchanged)`
+                                  }
+                                  className={`px-2 py-0.5 rounded-full text-[10px] border transition inline-flex items-center gap-1 ${
+                                    isMember
+                                      ? 'bg-indigo-600/25 border-indigo-400/60 text-indigo-200 font-semibold'
+                                      : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
+                                  }`}
+                                >
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: ws.color }}
+                                    aria-hidden
+                                  />
+                                  {isMember ? '✓ ' : '+ '}
+                                  {ws.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -11487,6 +11828,7 @@ git push -u origin main --force`}
                 </form>
               </div>
             </div>
+            )}
           </div>
         </div>
       )}

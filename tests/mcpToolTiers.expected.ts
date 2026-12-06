@@ -43,6 +43,7 @@ export const EXPECTED_TOOL_TIERS: Record<string, McpToolTier> = {
   webring_list_friends: 'read',
   webring_list_items: 'read',
   webring_list_personas: 'read',
+  webring_list_workspaces: 'read',
   webring_list_rings: 'read',
   webring_list_saved: 'read',
   webring_publish: 'outward',

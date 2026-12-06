@@ -10,19 +10,55 @@ import { RingCrawler } from './ringCrawler';
 import { RingService } from './ringService';
 import { WebringHubService } from './webringHubService';
 import { HubFeedService } from '../sync/hubFeed';
-import { CreatePersonaInput, PersonaSummary } from '../../src/shared/schema';
+import {
+  CreatePersonaInput,
+  CreateWorkspaceInput,
+  PersonaSummary,
+  UpdateWorkspaceInput,
+  WORKSPACE_COLORS,
+  WorkspaceIntent,
+  WorkspaceSummary,
+} from '../../src/shared/schema';
+
+interface StoredWorkspaceRecord {
+  id: string;
+  name: string;
+  description?: string;
+  intent: WorkspaceIntent;
+  color: string;
+  lastActivePersonaId?: string;
+  createdAt: string;
+}
 
 interface StoredPersonaRecord {
   id: string;
   label: string;
+  workspaceIds: string[];
   dbFileName: string;
   mediaDirName: string;
   createdAt: string;
 }
 
 interface StoredPersonaRegistry {
+  /** Active workspace ID, or null for the "All Personas" view. */
+  activeWorkspaceId: string | null;
   activePersonaId: string;
+  workspaces: StoredWorkspaceRecord[];
   personas: StoredPersonaRecord[];
+}
+
+const VALID_WORKSPACE_INTENTS = new Set<WorkspaceIntent>(['social', 'agent-dev', 'community', 'hobby', 'custom']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeIntent(raw: unknown): WorkspaceIntent {
+  return typeof raw === 'string' && VALID_WORKSPACE_INTENTS.has(raw as WorkspaceIntent)
+    ? (raw as WorkspaceIntent)
+    : 'custom';
+}
+
+function sanitizeColor(raw: unknown, fallbackIndex = 0): string {
+  if (typeof raw === 'string' && HEX_COLOR_RE.test(raw.trim())) return raw.trim();
+  return WORKSPACE_COLORS[fallbackIndex % WORKSPACE_COLORS.length];
 }
 
 export interface ActivePersonaContext {
@@ -60,17 +96,134 @@ export class PersonaManager {
   }
 
   private loadOrInitRegistry(): StoredPersonaRegistry {
+    const now = new Date().toISOString();
     if (fs.existsSync(this.registryPath)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as StoredPersonaRegistry;
+        const parsed = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as Partial<StoredPersonaRegistry> & {
+          personas?: Array<Partial<StoredPersonaRecord> & { projectId?: string }>;
+          workspaces?: Array<Partial<StoredWorkspaceRecord>>;
+          // Legacy pre-rename draft fields (migrated seamlessly)
+          projects?: Array<Partial<StoredWorkspaceRecord>>;
+          activeProjectId?: string;
+        };
         if (Array.isArray(parsed.personas) && parsed.personas.length > 0) {
-          const validActive = parsed.personas.some((p) => p.id === parsed.activePersonaId)
-            ? parsed.activePersonaId
-            : parsed.personas[0].id;
-          return {
-            activePersonaId: validActive,
-            personas: parsed.personas,
-          };
+          let mutated = false;
+
+          // Normalize & deduplicate workspaces (migrating any pre-rename non-default projects)
+          const seenWorkspaceIds = new Set<string>();
+          const workspaces: StoredWorkspaceRecord[] = [];
+          const rawWorkspaces = Array.isArray(parsed.workspaces)
+            ? parsed.workspaces
+            : Array.isArray(parsed.projects)
+              ? ((mutated = true), parsed.projects.filter((p) => p && p.id !== 'default'))
+              : [];
+
+          for (const rawWs of rawWorkspaces) {
+            if (!rawWs || typeof rawWs.id !== 'string' || !rawWs.id.trim()) {
+              mutated = true;
+              continue;
+            }
+            const wid = rawWs.id.trim();
+            if (seenWorkspaceIds.has(wid)) {
+              mutated = true;
+              continue;
+            }
+            seenWorkspaceIds.add(wid);
+            workspaces.push({
+              id: wid,
+              name: typeof rawWs.name === 'string' && rawWs.name.trim() ? rawWs.name.trim().slice(0, 80) : 'Untitled Workspace',
+              ...(typeof rawWs.description === 'string' && rawWs.description.trim()
+                ? { description: rawWs.description.trim().slice(0, 280) }
+                : {}),
+              intent: sanitizeIntent(rawWs.intent),
+              color: sanitizeColor(rawWs.color, workspaces.length),
+              ...(typeof rawWs.lastActivePersonaId === 'string' ? { lastActivePersonaId: rawWs.lastActivePersonaId } : {}),
+              createdAt: typeof rawWs.createdAt === 'string' ? rawWs.createdAt : now,
+            });
+          }
+
+          // Normalize personas and self-heal dangling/duplicate workspaceIds without moving files
+          const rawPersonas: Array<Partial<StoredPersonaRecord> & { projectId?: string }> = parsed.personas;
+          const personas: StoredPersonaRecord[] = rawPersonas
+            .filter(
+              (p): p is Partial<StoredPersonaRecord> & { id: string; dbFileName: string; mediaDirName: string; projectId?: string } =>
+                Boolean(p && typeof p.id === 'string' && typeof p.dbFileName === 'string' && typeof p.mediaDirName === 'string')
+            )
+            .map((p) => {
+              const candidateIds = Array.isArray(p.workspaceIds)
+                ? p.workspaceIds
+                : typeof p.projectId === 'string' && p.projectId !== 'default'
+                  ? [p.projectId]
+                  : [];
+              const cleanedIds = Array.from(
+                new Set(
+                  candidateIds
+                    .filter((x): x is string => typeof x === 'string')
+                    .map((x) => x.trim())
+                    .filter((x) => x && seenWorkspaceIds.has(x))
+                )
+              );
+              if (
+                !Array.isArray(p.workspaceIds) ||
+                cleanedIds.length !== p.workspaceIds.length ||
+                cleanedIds.some((id, idx) => p.workspaceIds![idx] !== id)
+              ) {
+                mutated = true;
+              }
+              return {
+                id: p.id,
+                label: typeof p.label === 'string' && p.label.trim() ? p.label : p.id,
+                workspaceIds: cleanedIds,
+                dbFileName: p.dbFileName,
+                mediaDirName: p.mediaDirName,
+                createdAt: typeof p.createdAt === 'string' ? p.createdAt : now,
+              };
+            });
+
+          if (personas.length > 0) {
+            const validActivePersona = personas.find((p) => p.id === parsed.activePersonaId) || personas[0];
+            const rawActiveWs =
+              parsed.activeWorkspaceId !== undefined
+                ? parsed.activeWorkspaceId
+                : typeof parsed.activeProjectId === 'string' && parsed.activeProjectId !== 'default'
+                  ? parsed.activeProjectId
+                  : null;
+            const validActiveWorkspaceId =
+              typeof rawActiveWs === 'string' && seenWorkspaceIds.has(rawActiveWs) ? rawActiveWs : null;
+            if (validActiveWorkspaceId !== parsed.activeWorkspaceId || validActivePersona.id !== parsed.activePersonaId) {
+              mutated = true;
+            }
+
+            // Repair lastActivePersonaId pointers that no longer belong to their workspace
+            for (const ws of workspaces) {
+              if (ws.lastActivePersonaId) {
+                const stillMember = personas.some(
+                  (p) => p.id === ws.lastActivePersonaId && p.workspaceIds.includes(ws.id)
+                );
+                if (!stillMember) {
+                  delete ws.lastActivePersonaId;
+                  mutated = true;
+                }
+              }
+              if (!ws.lastActivePersonaId) {
+                const firstInWs = personas.find((p) => p.workspaceIds.includes(ws.id));
+                if (firstInWs) {
+                  ws.lastActivePersonaId = validActivePersona.workspaceIds.includes(ws.id)
+                    ? validActivePersona.id
+                    : firstInWs.id;
+                }
+              }
+            }
+
+            const reg: StoredPersonaRegistry = {
+              activeWorkspaceId: validActiveWorkspaceId,
+              activePersonaId: validActivePersona.id,
+              workspaces,
+              personas,
+            };
+            if (mutated) this.saveRegistry(reg);
+            return reg;
+          }
         }
       } catch {
         // Fallback to default registry if corrupted
@@ -78,14 +231,17 @@ export class PersonaManager {
     }
 
     const initial: StoredPersonaRegistry = {
+      activeWorkspaceId: null,
       activePersonaId: 'default',
+      workspaces: [],
       personas: [
         {
           id: 'default',
           label: 'Primary Persona',
+          workspaceIds: [],
           dbFileName: 'webring-studio.sqlite',
           mediaDirName: 'media-store',
-          createdAt: new Date().toISOString(),
+          createdAt: now,
         },
       ],
     };
@@ -107,6 +263,7 @@ export class PersonaManager {
       return {
         id: record.id,
         label: record.label,
+        workspaceIds: [...(record.workspaceIds || [])],
         displayName: p.displayName,
         handle: p.handle,
         siteUrl: p.siteUrl,
@@ -211,14 +368,305 @@ export class PersonaManager {
   }
 
   /** Persona ids and labels without opening any database. */
-  public listPersonaRecords(): Array<{ id: string; label: string; dbFileName: string; mediaDirName: string; createdAt: string }> {
+  public listPersonaRecords(): Array<{ id: string; label: string; workspaceIds: string[]; dbFileName: string; mediaDirName: string; createdAt: string }> {
     return this.registry.personas.map((p) => ({
       id: p.id,
       label: p.label,
+      workspaceIds: [...(p.workspaceIds || [])],
       dbFileName: p.dbFileName,
       mediaDirName: p.mediaDirName,
       createdAt: p.createdAt,
     }));
+  }
+
+  public getActiveWorkspaceId(): string | null {
+    return this.registry.activeWorkspaceId ?? null;
+  }
+
+  public getPersonaWorkspaceIds(personaId: string): string[] {
+    const rec = this.registry.personas.find((p) => p.id === personaId);
+    return rec ? [...(rec.workspaceIds || [])] : [];
+  }
+
+  public isPersonaInWorkspace(personaId: string, workspaceId: string): boolean {
+    const rec = this.registry.personas.find((p) => p.id === personaId);
+    return Boolean(rec && rec.workspaceIds.includes(workspaceId));
+  }
+
+  public listWorkspaces(): {
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+  } {
+    const counts = new Map<string, number>();
+    for (const p of this.registry.personas) {
+      for (const wid of p.workspaceIds || []) {
+        counts.set(wid, (counts.get(wid) || 0) + 1);
+      }
+    }
+    const workspaces: WorkspaceSummary[] = this.registry.workspaces.map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      ...(ws.description ? { description: ws.description } : {}),
+      intent: ws.intent,
+      color: ws.color,
+      ...(ws.lastActivePersonaId ? { lastActivePersonaId: ws.lastActivePersonaId } : {}),
+      createdAt: ws.createdAt,
+      personaCount: counts.get(ws.id) || 0,
+    }));
+    const activeWorkspaceId = this.getActiveWorkspaceId();
+    const activeWorkspaceHasPersonas =
+      activeWorkspaceId === null
+        ? this.registry.personas.length > 0
+        : (counts.get(activeWorkspaceId) || 0) > 0;
+    return {
+      activeWorkspaceId,
+      activeWorkspaceHasPersonas,
+      workspaces,
+    };
+  }
+
+  public createWorkspace(input: CreateWorkspaceInput): {
+    created: WorkspaceSummary;
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+    activePersonaId: string;
+    personas: PersonaSummary[];
+  } {
+    const name = String(input.name || '').trim().slice(0, 80);
+    if (!name) throw new Error('Workspace name is required.');
+    const suffix = crypto.randomBytes(4).toString('hex');
+    const id = `workspace-${suffix}`;
+    const createdAt = new Date().toISOString();
+    const record: StoredWorkspaceRecord = {
+      id,
+      name,
+      ...(input.description && input.description.trim() ? { description: input.description.trim().slice(0, 280) } : {}),
+      intent: sanitizeIntent(input.intent),
+      color: sanitizeColor(input.color, this.registry.workspaces.length),
+      createdAt,
+    };
+    this.registry.workspaces.push(record);
+
+    if (Array.isArray(input.memberPersonaIds) && input.memberPersonaIds.length > 0) {
+      for (const pid of input.memberPersonaIds) {
+        const persona = this.registry.personas.find((p) => p.id === pid);
+        if (persona) {
+          if (!persona.workspaceIds.includes(id)) {
+            persona.workspaceIds.push(id);
+          }
+          if (!record.lastActivePersonaId) record.lastActivePersonaId = persona.id;
+        }
+      }
+    }
+
+    this.registry.activeWorkspaceId = id;
+    if (record.lastActivePersonaId) {
+      this.activatePersona(record.lastActivePersonaId);
+    } else {
+      this.saveRegistry();
+    }
+
+    const wsList = this.listWorkspaces();
+    const personaList = this.listPersonas();
+    return {
+      created: wsList.workspaces.find((w) => w.id === id)!,
+      ...wsList,
+      ...personaList,
+    };
+  }
+
+  public updateWorkspace(
+    workspaceId: string,
+    patch: UpdateWorkspaceInput
+  ): {
+    updated: WorkspaceSummary;
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+    activePersonaId: string;
+    personas: PersonaSummary[];
+  } {
+    const ws = this.registry.workspaces.find((w) => w.id === workspaceId);
+    if (!ws) throw new Error(`Workspace "${workspaceId}" not found.`);
+    if (patch.name !== undefined) {
+      const trimmed = patch.name.trim().slice(0, 80);
+      if (!trimmed) throw new Error('Workspace name cannot be empty.');
+      ws.name = trimmed;
+    }
+    if (patch.description !== undefined) {
+      const desc = patch.description.trim().slice(0, 280);
+      if (desc) ws.description = desc;
+      else delete ws.description;
+    }
+    if (patch.intent !== undefined) ws.intent = sanitizeIntent(patch.intent);
+    if (patch.color !== undefined) ws.color = sanitizeColor(patch.color);
+
+    if (Array.isArray(patch.memberPersonaIds)) {
+      const desired = new Set(patch.memberPersonaIds);
+      for (const persona of this.registry.personas) {
+        const isMember = persona.workspaceIds.includes(workspaceId);
+        if (desired.has(persona.id) && !isMember) {
+          persona.workspaceIds.push(workspaceId);
+        } else if (!desired.has(persona.id) && isMember) {
+          persona.workspaceIds = persona.workspaceIds.filter((id) => id !== workspaceId);
+        }
+      }
+      if (ws.lastActivePersonaId && !this.isPersonaInWorkspace(ws.lastActivePersonaId, workspaceId)) {
+        ws.lastActivePersonaId = this.registry.personas.find((m) => m.workspaceIds.includes(workspaceId))?.id;
+      } else if (!ws.lastActivePersonaId) {
+        ws.lastActivePersonaId = this.registry.personas.find((m) => m.workspaceIds.includes(workspaceId))?.id;
+      }
+      if (this.registry.activeWorkspaceId === workspaceId) {
+        const activeRec = this.registry.personas.find((m) => m.id === this.registry.activePersonaId);
+        if (!activeRec || !activeRec.workspaceIds.includes(workspaceId)) {
+          const sibling = this.registry.personas.find((m) => m.workspaceIds.includes(workspaceId));
+          if (sibling) {
+            this.activatePersona(sibling.id);
+          }
+        }
+      }
+    }
+
+    this.saveRegistry();
+    const list = this.listWorkspaces();
+    const personaList = this.listPersonas();
+    return {
+      updated: list.workspaces.find((w) => w.id === workspaceId)!,
+      ...list,
+      ...personaList,
+    };
+  }
+
+  public switchWorkspace(workspaceId: string | null): {
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+    activePersonaId: string;
+    personas: PersonaSummary[];
+  } {
+    if (workspaceId === null || workspaceId === '') {
+      this.registry.activeWorkspaceId = null;
+      this.saveRegistry();
+      return { ...this.listWorkspaces(), ...this.listPersonas() };
+    }
+    const ws = this.registry.workspaces.find((w) => w.id === workspaceId);
+    if (!ws) throw new Error(`Workspace "${workspaceId}" not found.`);
+    this.registry.activeWorkspaceId = ws.id;
+    const members = this.registry.personas.filter((p) => p.workspaceIds.includes(ws.id));
+    if (members.length > 0) {
+      const target = members.find((p) => p.id === ws.lastActivePersonaId) || members[0];
+      ws.lastActivePersonaId = target.id;
+      this.activatePersona(target.id);
+    } else {
+      // Keep activeContext valid for main-process IPC invariants; renderer shows empty-workspace onboarding.
+      this.saveRegistry();
+    }
+    return {
+      ...this.listWorkspaces(),
+      ...this.listPersonas(),
+    };
+  }
+
+  public setPersonaWorkspaces(
+    personaId: string,
+    workspaceIds: string[]
+  ): {
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+    activePersonaId: string;
+    personas: PersonaSummary[];
+  } {
+    const persona = this.registry.personas.find((p) => p.id === personaId);
+    if (!persona) throw new Error(`Persona "${personaId}" not found.`);
+    const validIds = new Set(this.registry.workspaces.map((w) => w.id));
+    persona.workspaceIds = Array.from(
+      new Set(workspaceIds.filter((id) => typeof id === 'string' && validIds.has(id)))
+    );
+
+    for (const ws of this.registry.workspaces) {
+      if (ws.lastActivePersonaId === persona.id && !persona.workspaceIds.includes(ws.id)) {
+        ws.lastActivePersonaId = this.registry.personas.find((m) => m.workspaceIds.includes(ws.id))?.id;
+      } else if (!ws.lastActivePersonaId && persona.workspaceIds.includes(ws.id)) {
+        ws.lastActivePersonaId = persona.id;
+      }
+    }
+
+    if (
+      this.registry.activeWorkspaceId &&
+      this.registry.activePersonaId === persona.id &&
+      !persona.workspaceIds.includes(this.registry.activeWorkspaceId)
+    ) {
+      const sibling = this.registry.personas.find((m) =>
+        m.workspaceIds.includes(this.registry.activeWorkspaceId!)
+      );
+      if (sibling) {
+        this.activatePersona(sibling.id);
+      } else {
+        this.saveRegistry();
+      }
+    } else {
+      this.saveRegistry();
+    }
+    return { ...this.listWorkspaces(), ...this.listPersonas() };
+  }
+
+  public deleteWorkspace(
+    workspaceId: string,
+    options: { deleteExclusivePersonas?: boolean } = {}
+  ): {
+    removedPersonaIds: string[];
+    activeWorkspaceId: string | null;
+    activeWorkspaceHasPersonas: boolean;
+    workspaces: WorkspaceSummary[];
+    activePersonaId: string;
+    personas: PersonaSummary[];
+  } {
+    const wsIdx = this.registry.workspaces.findIndex((w) => w.id === workspaceId);
+    if (wsIdx === -1) throw new Error(`Workspace "${workspaceId}" not found.`);
+
+    const exclusiveMembers = this.registry.personas.filter(
+      (p) => p.workspaceIds.length === 1 && p.workspaceIds[0] === workspaceId
+    );
+    const removedPersonaIds: string[] = [];
+
+    if (options.deleteExclusivePersonas) {
+      if (exclusiveMembers.some((p) => p.id === 'default')) {
+        throw new Error(
+          'Cannot delete the primary default persona. Remove it from this workspace or delete the workspace without deleting personas.'
+        );
+      }
+      if (this.registry.personas.length - exclusiveMembers.length < 1) {
+        throw new Error('Cannot delete all remaining personas in Webring Studio.');
+      }
+      for (const member of exclusiveMembers) {
+        this.deletePersona(member.id);
+        removedPersonaIds.push(member.id);
+      }
+    }
+
+    // Strip workspaceId from any remaining personas (shared or non-deleted)
+    for (const p of this.registry.personas) {
+      if (p.workspaceIds.includes(workspaceId)) {
+        p.workspaceIds = p.workspaceIds.filter((id) => id !== workspaceId);
+      }
+    }
+
+    const currentIdx = this.registry.workspaces.findIndex((w) => w.id === workspaceId);
+    if (currentIdx !== -1) this.registry.workspaces.splice(currentIdx, 1);
+
+    if (this.registry.activeWorkspaceId === workspaceId) {
+      this.registry.activeWorkspaceId = null;
+    }
+    this.saveRegistry();
+
+    return {
+      removedPersonaIds,
+      ...this.listWorkspaces(),
+      ...this.listPersonas(),
+    };
   }
 
   public getUserDataDir(): string {
@@ -351,6 +799,14 @@ export class PersonaManager {
     if (!target) {
       throw new Error(`Persona "${personaId}" not found`);
     }
+    // If the active workspace doesn't contain target, switch to All Personas (null) or target's first workspace
+    if (this.registry.activeWorkspaceId && !target.workspaceIds.includes(this.registry.activeWorkspaceId)) {
+      this.registry.activeWorkspaceId = null;
+    }
+    if (this.registry.activeWorkspaceId) {
+      const ws = this.registry.workspaces.find((w) => w.id === this.registry.activeWorkspaceId);
+      if (ws) ws.lastActivePersonaId = target.id;
+    }
     this.activatePersona(target.id);
     return this.listPersonas();
   }
@@ -366,10 +822,18 @@ export class PersonaManager {
     const mediaDirName = `media-store-${id}`;
     const createdAt = new Date().toISOString();
     const defaultExportPath = path.join(this.userDataDir, `exported-profile-site-${id}`);
+    const validWsIds = new Set(this.registry.workspaces.map((w) => w.id));
+    const workspaceIds =
+      input.workspaceIds !== undefined
+        ? Array.from(new Set(input.workspaceIds.filter((wid) => validWsIds.has(wid))))
+        : this.registry.activeWorkspaceId && validWsIds.has(this.registry.activeWorkspaceId)
+          ? [this.registry.activeWorkspaceId]
+          : [];
 
     const record: StoredPersonaRecord = {
       id,
       label: input.label.trim() || input.displayName.trim() || 'Secondary Persona',
+      workspaceIds,
       dbFileName,
       mediaDirName,
       createdAt,
@@ -393,6 +857,10 @@ export class PersonaManager {
 
     this.registry.personas.push(record);
     this.registry.activePersonaId = id;
+    for (const wid of workspaceIds) {
+      const ws = this.registry.workspaces.find((w) => w.id === wid);
+      if (ws) ws.lastActivePersonaId = id;
+    }
     this.saveRegistry();
 
     const active = this.activatePersona(id);
@@ -453,9 +921,20 @@ export class PersonaManager {
       }
     }
 
+    for (const ws of this.registry.workspaces) {
+      if (ws.lastActivePersonaId === personaId) {
+        const sibling = this.registry.personas.find((p) => p.workspaceIds.includes(ws.id));
+        ws.lastActivePersonaId = sibling?.id;
+      }
+    }
+
     const nextActiveId =
       this.registry.activePersonaId === personaId
-        ? this.registry.personas[0].id
+        ? (
+            (this.registry.activeWorkspaceId
+              ? this.registry.personas.find((p) => p.workspaceIds.includes(this.registry.activeWorkspaceId!))
+              : undefined) || this.registry.personas[0]
+          ).id
         : this.registry.activePersonaId;
 
     this.registry.activePersonaId = nextActiveId;
