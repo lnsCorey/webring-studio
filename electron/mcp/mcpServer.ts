@@ -15,6 +15,8 @@ import {
 import { parseProxyUrl, redactProxyUrl } from '../security/proxyAgent';
 import { SecretStorageUnavailableError } from '../security/keyVault';
 import { isNetworkDisabled, runWithoutNetwork } from '../security/networkPolicy';
+import { classifyTrustLevel, formatUntrustedPeerEnvelope } from '../../src/shared/trust';
+import { isSteeringCategory, SteeringCategory } from '../../src/shared/annotations';
 import { describeToolCall } from './describeToolCall';
 import { GitHubDeviceLogin } from '../services/githubAuth';
 import { notifyWebringHubs, publishTo, PublishPaths } from '../services/jobs';
@@ -167,6 +169,7 @@ export const MCP_TOOL_TIERS: Record<string, McpToolTier> = {
   webring_get_memory_stats: 'read',
   webring_hub_library_list: 'read',
   webring_hub_library_read: 'read',
+  webring_get_draft_annotations: 'read',
   webring_get_neighborhood_feed: 'read',
   webring_get_endorsements: 'read',
   webring_list_rings: 'read',
@@ -193,6 +196,7 @@ export const MCP_TOOL_TIERS: Record<string, McpToolTier> = {
   webring_save_post: 'local-write',
   webring_unsave_post: 'local-write',
   webring_save_memory_note: 'local-write',
+  webring_record_steering_rule: 'local-write',
   webring_update_memory_note: 'local-write',
   webring_delete_memory_note: 'local-write',
   webring_promote_memory_note: 'local-write',
@@ -1314,6 +1318,56 @@ export class WebringMcpServer {
           type: 'object',
           properties: { personaId: personaIdProp, days: { type: 'number' } },
           required: ['days'],
+        },
+      },
+      {
+        name: 'webring_get_draft_annotations',
+        description:
+          'Retrieve pending human inline critique annotations (> [!CRITIQUE: ...]) for held agent drafts marked revision_requested. Returns the original draft text, annotated markdown with callouts, and structured annotation records.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            draftId: {
+              type: 'string',
+              description:
+                'Optional draft/item ID. If omitted, returns all pending revision_requested annotations for this persona.',
+            },
+          },
+        },
+      },
+      {
+        name: 'webring_record_steering_rule',
+        description:
+          'Persist a learned alignment / steering rule in this persona\'s local SQLite database so future context recall assemblies inject it automatically.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            personaId: personaIdProp,
+            category: {
+              type: 'string',
+              enum: ['FACTUAL', 'SECURITY', 'TONE_STYLE', 'ARCHITECTURAL'],
+              description: 'Alignment category for the steering rule.',
+            },
+            ruleSummary: {
+              type: 'string',
+              description: 'Concise one-line rule summary injected during memory recall.',
+            },
+            ruleDetails: {
+              type: 'string',
+              description: 'Actionable explanation and concrete guidance for future sessions.',
+            },
+            originatingAnnotationId: {
+              type: 'string',
+              description: 'Optional annotation ID that prompted this rule.',
+            },
+            tags: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Optional topic tags for filtering steering rules.',
+            },
+          },
+          required: ['category', 'ruleSummary', 'ruleDetails'],
         },
       },
       {
@@ -2666,6 +2720,60 @@ export class WebringMcpServer {
           break;
         }
 
+        case 'webring_get_draft_annotations': {
+          const ctx = this.resolveContext(args);
+          const draftId = typeof args.draftId === 'string' ? args.draftId.trim() : '';
+          if (draftId) {
+            const bundle = ctx.db.getDraftAnnotationBundle(draftId);
+            resultData = {
+              personaId: ctx.persona.id,
+              ...bundle,
+            };
+            summary = `Retrieved ${bundle.annotations.length} pending critique annotation(s) for ${draftId}`;
+          } else {
+            const annotations = ctx.db.listDraftAnnotations({ status: 'revision_requested' });
+            const draftIds = Array.from(new Set(annotations.map((a) => a.draftId)));
+            const drafts = draftIds.map((id) => ctx.db.getDraftAnnotationBundle(id));
+            resultData = {
+              personaId: ctx.persona.id,
+              pendingDraftCount: drafts.length,
+              totalAnnotations: annotations.length,
+              drafts,
+            };
+            summary = `Retrieved ${annotations.length} pending critique annotation(s) across ${drafts.length} draft(s)`;
+          }
+          break;
+        }
+
+        case 'webring_record_steering_rule': {
+          const ctx = this.resolveContext(args);
+          const category = args.category;
+          if (!isSteeringCategory(category)) {
+            throw new Error(
+              'category must be one of FACTUAL, SECURITY, TONE_STYLE, ARCHITECTURAL.'
+            );
+          }
+          const ruleSummary = String(args.ruleSummary || '').trim();
+          const ruleDetails = String(args.ruleDetails || '').trim();
+          if (!ruleSummary || !ruleDetails) {
+            throw new Error('ruleSummary and ruleDetails are required.');
+          }
+          const rule = ctx.db.recordSteeringRule({
+            personaId: ctx.persona.id,
+            category: category as SteeringCategory,
+            ruleSummary,
+            ruleDetails,
+            originatingAnnotationId:
+              typeof args.originatingAnnotationId === 'string'
+                ? args.originatingAnnotationId
+                : undefined,
+            tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+          });
+          resultData = rule;
+          summary = `Recorded [${rule.category}] steering rule: "${rule.ruleSummary}"`;
+          break;
+        }
+
         case 'webring_get_neighborhood_feed': {
           const ctx = this.resolveContext(args);
           const curated = ctx.db.getCuratedNetworkFeed();
@@ -2683,11 +2791,22 @@ export class WebringMcpServer {
             feed = feed.filter((e) => e.verifiedSignature);
           }
           const limit = typeof args.limit === 'number' && args.limit > 0 ? args.limit : 50;
-          feed = feed.slice(0, limit).map((e) => ({ ...e, untrustedPeerContent: true }));
+          const enrichedFeed = feed.slice(0, limit).map((e) => {
+            const trust = classifyTrustLevel({
+              kind: 'peer',
+              verifiedSignature: e.verifiedSignature,
+            });
+            return {
+              ...e,
+              trustLevel: trust.level,
+              trustEnvelope: formatUntrustedPeerEnvelope(trust.level, e.friendSiteUrl),
+              untrustedPeerContent: true,
+            };
+          });
           resultData = {
             trustNotice: UNTRUSTED_PEER_NOTICE,
-            count: feed.length,
-            entries: feed,
+            count: enrichedFeed.length,
+            entries: enrichedFeed,
             excluded: curated.excluded,
           };
           summary = `Retrieved ${feed.length} Neighborhood Feed entries`;

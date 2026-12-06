@@ -29,6 +29,7 @@ import {
   SetupStepId,
 } from '../shared/setup';
 import { siteUrlToDidWeb } from '../shared/schema';
+import { getGuildPreset, GUILD_PRESETS, GuildPresetId } from '../shared/guildPresets';
 
 export interface KeyBackupStatusView {
   seedPhraseBackedUpAt?: string;
@@ -85,6 +86,20 @@ export interface SetupApi {
     rotationCount: number;
   }>;
   copyText?: (text: string) => Promise<unknown>;
+  applyGuildPreset?: (input: {
+    presetId: GuildPresetId;
+    createWorkspace?: boolean;
+    workspaceName?: string;
+    createCompanionPersonas?: boolean;
+  }) => Promise<{
+    presetId: GuildPresetId;
+    presetName: string;
+    publishLlmsTxt: boolean;
+    tagsAdded: string[];
+    workspaceId?: string;
+    workspaceName?: string;
+    createdPersonas: Array<{ id: string; label: string; displayName: string }>;
+  }>;
 }
 
 type Screen = 'welcome' | SetupStepId | 'next';
@@ -196,6 +211,9 @@ export function SetupWizard(props: {
   const [relayUrl, setRelayUrl] = useState(props.initialPublishSettings?.relayUrl || '');
   const [relayHandle, setRelayHandle] = useState(props.initialPublishSettings?.relayHandle || '');
   const [relayInviteCode, setRelayInviteCode] = useState(props.initialPublishSettings?.relayInviteCode || '');
+  const [selectedPresetId, setSelectedPresetId] = useState<GuildPresetId | null>(null);
+  const [createCompanionPersonas, setCreateCompanionPersonas] = useState(true);
+  const [appliedPresetSummary, setAppliedPresetSummary] = useState<string>('');
   const [relayProbe, setRelayProbe] = useState<{
     ok: boolean;
     baseUrl?: string;
@@ -532,20 +550,118 @@ export function SetupWizard(props: {
         <div className="p-6 space-y-5">
           {screen === 'welcome' && (
             <>
-              <h3 className="text-lg font-semibold">Welcome! Here's how Webring Studio works</h3>
+              <div className="space-y-1">
+                <h3 className="text-lg font-semibold">What are you building with Webring Studio?</h3>
+                <p className="text-xs text-slate-400">
+                  Pick a workflow starter preset for sensible defaults (tags, layout, and optional{' '}
+                  <code>/llms.txt</code> or campaign personas), or continue blank.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {GUILD_PRESETS.map((preset) => {
+                  const selected = selectedPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setSelectedPresetId(selected ? null : preset.id)}
+                      className={`text-left p-3.5 rounded-2xl border transition space-y-1.5 ${
+                        selected
+                          ? 'bg-indigo-600/15 border-indigo-400 ring-1 ring-indigo-400/30'
+                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-xs text-white">{preset.name}</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-semibold">
+                          {preset.badge}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-medium text-indigo-200/90 leading-snug">
+                        {preset.tagline}
+                      </p>
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {preset.starterTags.map((t) => (
+                          <span
+                            key={t}
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 font-mono"
+                          >
+                            #{t}
+                          </span>
+                        ))}
+                        {preset.publishLlmsTxt && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono">
+                            /llms.txt
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedPresetId === 'ttrpg-guild' && (
+                <label className="flex items-center gap-2 text-xs text-slate-300 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createCompanionPersonas}
+                    onChange={(e) => setCreateCompanionPersonas(e.target.checked)}
+                    className="accent-indigo-500"
+                  />
+                  Also scaffold <code>@gamemaster</code> &amp; <code>@lorekeeper</code> companion personas in the campaign Workspace
+                </label>
+              )}
+
+              {selectedPresetId && api.applyGuildPreset && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-xs">
+                  <span className="text-indigo-100">
+                    Ready to apply <strong>{getGuildPreset(selectedPresetId)?.name}</strong> defaults.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        const res = await api.applyGuildPreset!({
+                          presetId: selectedPresetId,
+                          createWorkspace: selectedPresetId !== 'personal-web',
+                          createCompanionPersonas:
+                            selectedPresetId === 'ttrpg-guild' && createCompanionPersonas,
+                        });
+                        const parts = [
+                          res.presetName,
+                          res.publishLlmsTxt ? '/llms.txt enabled' : null,
+                          res.tagsAdded.length ? res.tagsAdded.map((t) => `#${t}`).join(' ') : null,
+                          res.createdPersonas.length
+                            ? `+${res.createdPersonas.length} companion personas`
+                            : null,
+                        ].filter(Boolean);
+                        setAppliedPresetSummary(parts.join(' · '));
+                        props.onChanged();
+                        go('profile');
+                      })
+                    }
+                    className={primaryButton}
+                  >
+                    Apply Preset &amp; Continue <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <HowItWorksDiagram />
               <ul className="text-sm text-slate-300 space-y-2 list-disc list-inside">
                 <li>
-                  <strong>Nothing is public until you publish.</strong> Write and change as much as you like first.
+                  <strong>Nothing is public until you publish.</strong> Draft posts, research notes, and campaign lore
+                  locally first.
                 </li>
                 <li>
-                  <strong>Publish</strong> copies your site to the web. <strong>Sync</strong> fetches your friends'
-                  sites into your feed. There's no central server: sites read each other's public files.
+                  <strong>Publish</strong> exports your cryptographically signed static site. <strong>Sync</strong>{' '}
+                  verifies and pulls peers directly into your feed.
                 </li>
                 <li>
-                  Choose how to host your site: <strong>Community Relay (Easy)</strong> on a friend&apos;s Webring
-                  Hub, free on <strong>GitHub Pages (Intermediate)</strong>, or your own{' '}
-                  <strong>Personal Web Host (Advanced)</strong>. You can switch hosts anytime.
+                  Host on a <strong>Community Relay (Easy)</strong>, free on <strong>GitHub Pages</strong>, or your own{' '}
+                  <strong>Personal Web Host</strong> — switch anytime without losing your identity.
                 </li>
               </ul>
             </>
@@ -554,6 +670,11 @@ export function SetupWizard(props: {
           {screen === 'profile' && (
             <>
               <h3 className="text-lg font-semibold">What should people call you?</h3>
+              {appliedPresetSummary && (
+                <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+                  ✓ Applied preset: <strong>{appliedPresetSummary}</strong>
+                </div>
+              )}
               <p className="text-sm text-slate-400">
                 This is shown at the top of your site. You can change it, and add a photo and links, any time in{' '}
                 <strong>Profile &amp; Identity</strong>.
@@ -565,7 +686,15 @@ export function SetupWizard(props: {
                 </label>
                 <label className="block text-xs text-slate-400">
                   A line about you (optional)
-                  <input className={`${fieldClass} mt-1`} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Gardener, film photographer, tinkerer." />
+                  <input
+                    className={`${fieldClass} mt-1`}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder={
+                      (selectedPresetId && getGuildPreset(selectedPresetId)?.bioPlaceholder) ||
+                      'Gardener, film photographer, tinkerer.'
+                    }
+                  />
                 </label>
               </div>
             </>

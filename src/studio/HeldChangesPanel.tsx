@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Eye, ShieldCheck } from 'lucide-react';
+import { Bot, Eye, MessageSquarePlus, ShieldCheck } from 'lucide-react';
 
 /** database.ts HeldAgentChange. */
 export interface HeldAgentChangeView {
@@ -27,6 +27,7 @@ const relative = (iso: string) => {
 export function HeldChangesPanel(props: {
   changes: HeldAgentChangeView[];
   onPreview: () => void;
+  onReviewAndSteer?: () => void;
   onRelease: () => Promise<void>;
   onKeepHolding: () => void;
 }) {
@@ -56,6 +57,15 @@ export function HeldChangesPanel(props: {
         >
           <Eye className="w-3.5 h-3.5" /> Preview site
         </button>
+        {props.onReviewAndSteer && (
+          <button
+            type="button"
+            onClick={props.onReviewAndSteer}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" /> Annotate &amp; Steer Drafts
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void props.onRelease()}

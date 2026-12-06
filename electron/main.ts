@@ -20,6 +20,8 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
 import { ActivePersonaContext, PersonaManager } from './services/personaManager';
+import { applyGuildPreset } from './services/guildPresetService';
+import { isGuildPresetId } from '../src/shared/guildPresets';
 import { buildEditContextMenu } from './editContextMenu';
 import { isAllowedPreviewFrameUrl, LocalPreviewServer } from './services/localPreviewServer';
 import { parseHubAuthUri, HubAuthChallengeRequest } from './services/webringHubService';
@@ -2065,6 +2067,104 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('studio:memory-notes-promote', (_e, id: string) =>
     personaManager.getActiveContext().db.promoteMemoryNoteToPost(String(id || ''))
+  );
+  // Phase 2 / Epic 2: Agent Draft Annotations & Steering Rules
+  ipcMain.handle('studio:steering-annotations-list', (_e, opts?: { draftId?: string; status?: 'revision_requested' | 'resolved' | 'all' }) =>
+    personaManager.getActiveContext().db.listDraftAnnotations(opts || {})
+  );
+  ipcMain.handle(
+    'studio:steering-annotations-save-batch',
+    (
+      _e,
+      input: {
+        draftId: string;
+        annotations: Array<{
+          category: 'FACTUAL' | 'SECURITY' | 'TONE_STYLE' | 'ARCHITECTURAL';
+          targetSnippet: string;
+          feedback: string;
+          instruction: string;
+        }>;
+      }
+    ) => {
+      const ctx = personaManager.getActiveContext();
+      const saved = (input?.annotations || []).map((a) =>
+        ctx.db.saveDraftAnnotation({
+          draftId: String(input.draftId || ''),
+          personaId: ctx.persona.id,
+          category: a.category,
+          targetSnippet: a.targetSnippet,
+          feedback: a.feedback,
+          instruction: a.instruction,
+        })
+      );
+      return saved;
+    }
+  );
+  ipcMain.handle('studio:steering-rules-list', (_e, opts?: { category?: 'FACTUAL' | 'SECURITY' | 'TONE_STYLE' | 'ARCHITECTURAL'; activeOnly?: boolean }) =>
+    personaManager.getActiveContext().db.listSteeringRules(opts || {})
+  );
+  ipcMain.handle(
+    'studio:steering-rules-create',
+    (
+      _e,
+      input: {
+        category: 'FACTUAL' | 'SECURITY' | 'TONE_STYLE' | 'ARCHITECTURAL';
+        ruleSummary: string;
+        ruleDetails: string;
+        originatingAnnotationId?: string;
+        tags?: string[];
+      }
+    ) => {
+      const ctx = personaManager.getActiveContext();
+      return ctx.db.recordSteeringRule({
+        personaId: ctx.persona.id,
+        category: input.category,
+        ruleSummary: input.ruleSummary,
+        ruleDetails: input.ruleDetails,
+        originatingAnnotationId: input.originatingAnnotationId,
+        tags: input.tags,
+      });
+    }
+  );
+  ipcMain.handle(
+    'studio:steering-rules-update',
+    (
+      _e,
+      id: string,
+      patch: {
+        category?: 'FACTUAL' | 'SECURITY' | 'TONE_STYLE' | 'ARCHITECTURAL';
+        ruleSummary?: string;
+        ruleDetails?: string;
+        isActive?: boolean;
+        tags?: string[];
+      }
+    ) => personaManager.getActiveContext().db.updateSteeringRule(String(id || ''), patch || {})
+  );
+  ipcMain.handle('studio:steering-rules-delete', (_e, id: string) =>
+    personaManager.getActiveContext().db.deleteSteeringRule(String(id || ''))
+  );
+  // Phase 3 / Epic 1: Knowledge Guild Starter Presets
+  ipcMain.handle(
+    'studio:apply-guild-preset',
+    (
+      _e,
+      input: {
+        presetId: string;
+        createWorkspace?: boolean;
+        workspaceName?: string;
+        createCompanionPersonas?: boolean;
+      }
+    ) => {
+      if (!isGuildPresetId(input?.presetId)) {
+        throw new Error(`Unknown guild preset: ${String(input?.presetId)}`);
+      }
+      return applyGuildPreset(personaManager, {
+        presetId: input.presetId,
+        createWorkspace: input.createWorkspace,
+        workspaceName: input.workspaceName,
+        createCompanionPersonas: input.createCompanionPersonas,
+      });
+    }
   );
   // Phase C: M-of-N Social Recovery
   ipcMain.handle('studio:recovery-get-state', () => {
