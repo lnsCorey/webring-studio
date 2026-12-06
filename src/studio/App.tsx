@@ -9567,10 +9567,15 @@ export const App: React.FC = () => {
                           (cover photo, intro sidebar, post cards), <strong>Tweetdeck</strong> (a column per
                           block), <strong>XtraSpecial</strong> (timeline between two rails),{' '}
                           <strong>Instapick</strong> (stats, album highlights, square grid) or{' '}
-                          <strong>Tik Talk</strong> (vertical reel). Your blocks keep their order; friends,
-                          contact, links and guestbook go in the sidebar or rail where a template has one.
-                          Accent, font and the other options still apply. Interactive extras (on by
-                          default) add a photo lightbox, a larger post view with shareable links,
+                          <strong>Tik Talk</strong> (vertical reel). On Classic themes, pick from{' '}
+                          <strong>4 responsive base page structures</strong> in the{' '}
+                          <strong>Page Layout</strong> tab (<strong>Single column</strong>,{' '}
+                          <strong>Two columns 50/50</strong>, <strong>Right sidebar</strong>, or{' '}
+                          <strong>Left sidebar</strong>) and drag or move blocks between columns—they stack
+                          cleanly to a single column on mobile screens. Your Profile{' '}
+                          <strong>About / Bio</strong> and <strong>Threaded Ring Comments</strong> also
+                          support safe Markdown with toolbar &amp; Raw/Preview controls. Interactive extras
+                          (on by default) add a photo lightbox, a larger post view with shareable links,
                           sortable tables, and a short note before Like, Share and other actions open
                           Webring Studio (the browser's own "Open …?" prompt can't be changed).
                         </p>
@@ -10234,6 +10239,28 @@ git push -u origin main --force`}
                           pages are always refused.
                         </p>
                       </div>
+                    </div>
+
+                    {/* Workspaces, Scoped Tokens & Agentic Memory */}
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300">
+                        Workspaces &amp; Agentic Memory
+                      </span>
+                      <h4 className="font-bold text-sm">
+                        Workspace-Scoped MCP Tokens &amp; Durable Local Memory
+                      </h4>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Group related personas (e.g. an agentic development team, a community circle, or a
+                        hobby group) into <strong>Workspaces</strong> from the <strong>Personas</strong>{' '}
+                        manager—a persona can belong to 0, 1, or multiple Workspaces. In the{' '}
+                        <strong>AI Agent (MCP)</strong> tab, generate a{' '}
+                        <strong>Workspace-Scoped MCP Token</strong> (sealed in your OS keychain) so an AI
+                        agent or team can only list, read, and act on personas inside that Workspace,
+                        never touching your other identities. Agents can also record private{' '}
+                        <code>#working-note</code> memory notes, recall provenance-tagged context via{' '}
+                        <code>webring_recall_context</code>, and publish an opt-in static{' '}
+                        <code>/llms.txt</code> index of public writings.
+                      </p>
                     </div>
 
                     {/* Electron / browser-based client setup */}
@@ -10992,6 +11019,20 @@ git push -u origin main --force`}
                           addition, the Persona Manager displays an automatic{' '}
                           <strong>OPSEC Correlation Warning</strong> if you accidentally assign two
                           personas to the same domain hostname.
+                        </p>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                        <h4 className="font-bold text-sm text-indigo-400">
+                          Q: Are my Workspaces ever published or visible to friends?
+                        </h4>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          <strong>Never.</strong> Workspaces are strictly local to Webring Studio
+                          (stored only in your local registry). Workspace names, descriptions, colors,
+                          and persona groupings are never written to your exported static site,{' '}
+                          <code>profile.json</code>, <code>did.json</code>, <code>/llms.txt</code>, or
+                          peer feeds. Removing a Workspace leaves all member personas and their data
+                          intact by default.
                         </p>
                       </div>
 

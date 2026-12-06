@@ -53,15 +53,16 @@ Your social history, knowledge, and identity remain yours regardless of which AI
 
 ## Highlights
 
-- Profile, **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, threaded replies, likes, shares and photo albums
+- Profile (with **Markdown About / Bio** toolbar & Raw/Preview toggle), **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, **Markdown-rendered threaded ring comments**, likes, shares and photo albums
+- **Responsive Multi-Column Site Design:** 4 selectable base page structures for Classic themes (**Single column**, **Two columns 50/50**, **Right sidebar**, **Left sidebar**) with cross-column drag-and-drop & move controls, automatic empty-column collapse, and mobile single-column stacking—plus 5 social-style templates
 - **Friends & Circle:** private-by-default social graph, **★ Your Circle** inner-circle view in the Neighborhood Feed, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders persisted in SQLite)
 - **Communities & Opt-In Webring Kiosk:** join private-by-default `webring-hub-php` communities (with 3-tier `private`/`members`/`public` visibility), browse Sister Communities, surf opted-in members via `Prev / Random / Next`, and emit a zero-JS `<nav class="community-bar">` on public opt-in profiles
-- **Blind Community Relay hosting:** 1-click quick-pick onboarding onto any `webring-hub-php` Relay (a dumb static file store for your locally Ed25519-signed site — zero GitHub/DNS required)
-- **Zero-backend identity recovery:** 12/24-word Ed25519 recovery seed phrases (offered right in onboarding), AES-256-GCM `.webring-vault` portable backups (SQLite + keys, safe for iCloud/Google Drive), and **M-of-N Social Recovery** with trusted Guardians
-- **Client-side federation:** direct Electron XRPC cross-posting & reply ingestion for **Bluesky (AT Protocol)** and local RSA-2048 HTTP-Signature **ActivityPub / Fediverse** delivery paired with a strictly passive Hub holding mailbox (`ap-mailbox`) and federated post deletion
-- Multiple **personas**, fully separated from one another
+- **Blind Community Relay hosting & Mirroring:** 1-click quick-pick onboarding onto any `webring-hub-php` Relay (a dumb static file store for your locally Ed25519-signed site — zero GitHub/DNS required) with redundant relay mirroring & failover awareness
+- **Zero-backend identity recovery & Guardian Heartbeats:** 12/24-word Ed25519 recovery seed phrases (offered right in onboarding), AES-256-GCM `.webring-vault` portable backups (SQLite + keys, safe for iCloud/Google Drive), and **M-of-N Social Recovery** with live Guardian Heartbeat liveness monitoring
+- **Client-side federation:** direct Electron XRPC cross-posting & reply ingestion for **Bluesky (AT Protocol)** and local RSA-2048 HTTP-Signature **ActivityPub / Fediverse** delivery with follow-request approvals, a strictly passive Hub holding mailbox (`ap-mailbox`), and federated post deletion
+- **Personas & Workspaces:** multiple strictly isolated **personas**, organized into **0-or-more (M:N) local Workspaces** (e.g., *Social Media*, *Agent Dev*, *Community*, *Hobby*) alongside an **All Personas** view—strictly local to Studio and never exported
+- **Agentic Memory & Scoped MCP:** private local memory notes, provenance-tagged context recall, opt-in `/llms.txt` public knowledge index, and an MCP server with **Workspace-Scoped MCP Tokens** (OS-keychain-sealed) to jail AI agent teams to a single Workspace
 - Scheduled syncing and publishing, running from the menu bar
-- An MCP server so AI agents can work with Studio for you
 - Optional add-ons: Google Analytics, AdSense and GitHub-based comments (all off by default)
 
 ## Installation
@@ -137,9 +138,15 @@ The in-app **Help & Deploy Guide** tab has step-by-step guides for GitHub Pages,
 
 ## How it works
 
-### Personas
+### Personas & Workspaces
 
-A persona is a separate online identity: its own SQLite database, Ed25519 key, `did:web`, media folder, friends, rings, publish settings and schedule. Nothing is shared between personas, and Studio warns you if two personas point at the same domain, since that would link them. Switch or create personas from the persona button in the top bar.
+A **persona** is a separate online identity: its own SQLite database, Ed25519 key, `did:web`, media folder, friends, rings, publish settings and schedule. Nothing is shared between personas, and Studio warns you if two personas point at the same domain, since that would link them.
+
+To keep unrelated worlds tidy (such as *Social Media*, *Agentic Development*, *Gaming*, or *Hobby* personas), you can group personas into **Workspaces** inside the Personas & Workspaces manager:
+
+- **0-or-more (M:N) membership:** A persona can belong to 0, 1, or multiple Workspaces (for example, your human persona can participate in both your *Webring Suite* agent workspace and a *Hobby* workspace) without duplicating its database, keypair, or site.
+- **All Personas & Scoped Views:** When you create a Workspace, a compact **Workspace** switcher appears in the sidebar letting you focus on a single Workspace or view **All Personas**. Scheduled jobs continue running across all Workspaces and can be filtered by Workspace.
+- **Strictly local:** Workspace names, colors, and groupings stay in your local Studio registry (`personas.json`) and are **never** exported to your website, `profile.json`, `did.json`, or peer feeds. Removing a Workspace keeps all personas intact by default.
 
 ### Security and privacy
 
@@ -190,7 +197,7 @@ The **Site Design** tab sets how your published page looks, with a live preview 
   Your blocks keep their order in every template. Friends, contact, links and the guestbook go in the sidebar or rail where a template has one. Each template offers a suggested block order you can apply with one click.
 - **Look & feel:** accent colour (with a warning if it's hard to read on your theme), font, corner style, card or flat sections, background (theme, accent glow or blurred banner), banner height, profile photo shape and interactive extras.
 - **Interactive extras** (on by default, in every theme and template): clicking a photo opens it full size, with previous/next (arrow keys or swipe) and its caption. **⤢ Open** shows a post in a larger view, and the address (`#post-…`, `#photo-…`) links straight to it. Tables in text blocks sort when you click a column heading. Like, Share, Comment, Add friend and Join ring first show a short note that the action happens in Webring Studio, with an **Open in Webring Studio** button and, for visitors without the app, the link to copy or share. Visitors can tick **Don't ask again on this site** to skip it. It's a few KB of built-in script with no library and nothing loaded from elsewhere. Turn it off in Site Design for a page with no extras.
-- **Page layout:** your banner, photo, name, bio and links always stay at the top. Below them, arrange **blocks** by dragging (or with the arrow buttons): photo albums (grid or carousel, all or chosen albums), posts and shares (filter by kind, limit the count), friends, **text** (Markdown, including tables), an image, link buttons, a featured post or album, contact links and a guestbook. Hide a block without deleting it, rename its heading, or reset to the default layout.
+- **Page layout & Multi-Column Base Structures:** your banner, photo, name, Markdown bio and links always stay at the top. On Classic themes, pick from **4 responsive base structures** below the header—**Single column**, **Two columns (50 / 50)**, **Right sidebar (2/3 + 1/3)**, or **Left sidebar (1/3 + 2/3)**—then drag **blocks** across column drop-zones (or use the one-click move button): photo albums (grid or carousel, all or chosen albums), posts and shares (filter by kind, limit the count), friends, **text** (Markdown, including tables), an image, link buttons, a featured post or album, contact links, webrings and a guestbook. Empty columns collapse automatically, and multi-column pages stack cleanly to a single column on mobile screens (keeping primary content first). Hide a block without deleting it, rename its heading, or reset to the default layout.
 
 Your design is saved in your signed `profile.json`, so it travels with your site. The published page and the preview come from the same code, so what you see is what gets published. Text blocks are rendered safely: HTML and unsafe links are never passed through.
 
@@ -312,6 +319,10 @@ Studio includes a [Model Context Protocol](https://modelcontextprotocol.io) serv
 
 **Guided setup by an agent.** The server tells agents about the `guided-setup` prompt, which walks a new user through signing in to GitHub, creating their site, publishing and checking it's live. It uses the same steps as the in-app wizard. The tools are `webring_get_setup_status`, `webring_github_login_start` / `webring_github_login_poll` (the user approves a code on github.com, and the agent never sees the token), `webring_setup_github_site`, `webring_publish` and `webring_check_live_site`. Signing in, creating the site and publishing need the live connection below.
 
+**Agentic Memory & Workspaces from an agent.** Agents can store and search private local memory notes (`webring_save_memory_note`, `webring_list_memory_notes`, `webring_search_memory`), build provenance-tagged context packs (`webring_recall_context`), promote notes into public posts (`webring_promote_memory_note`), and list local Workspaces (`webring_list_workspaces`). Personas can also opt into exporting a static `/llms.txt` index of their public writings while keeping private notes and private friends strictly local.
+
+**Workspace-Scoped MCP Tokens.** In the **AI Agent (MCP)** tab, you can generate OS-keychain-sealed Bearer tokens scoped to a single **Workspace** (in addition to the global token). A workspace-scoped token can only list, read, and act on personas assigned to that Workspace—keeping agent teams strictly isolated from your other personas and Workspaces. Revoking a token (or deleting its Workspace) immediately invalidates it.
+
 **Webring Hubs from an agent.** `webring_hubs` lists, adds and removes hubs; `webring_search_hub` searches one; `webring_set_hub_listing` lists or unlists your site; and `webring_check_key_with_hubs` compares a friend's pinned key with what key-witness hubs have seen. `webring_publish` and `webring_crawl_all_friends` also notify hubs, as the app does.
 
 There are two ways to connect.
@@ -390,7 +401,9 @@ Requires Node 24 (see .nvmrc). Run `nvm use` before `npm ci`.
 | `electron/security/` | Keychain encryption, private-network guard, SOCKS5/HTTP proxy for syncing and the Studio window |
 | `src/shared/schema.ts` | Data schemas (zod), signing and verification, `did:web` |
 | `src/studio/App.tsx` | The Studio UI |
-| `src/studio/SiteDesignPanel.tsx` | Site Design: look & feel options and page layout blocks |
+| `src/studio/SiteDesignPanel.tsx` | Site Design: themes, look & feel options, 4 responsive multi-column base structures and region layout editor |
+| `src/studio/WorkspacesManagerPanel.tsx` | Workspaces switcher, M:N Workspace manager, safe deletion and Workspace-Scoped MCP Token controls |
+| `src/studio/MemoryPanel.tsx` | Agentic Memory UI: private local memory notes, search and provenance-tagged context recall |
 | `src/studio/SetupWizard.tsx` | The first-run setup wizard and the Setup & Health card |
 | `src/studio/FriendEditor.tsx` | The inline editor for a friend's details |
 | `src/studio/QrCodeSvg.tsx` | Copy Link / Copy Markdown / QR code for `webring://` links (built-in QR encoder) |
