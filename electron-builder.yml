@@ -1,6 +1,6 @@
 appId: org.webring.studio
 productName: Webring Studio
-copyright: Copyright © Webring Studio contributors (GPL-3.0-or-later)
+copyright: Copyright © 2026 Corey Lines
 # All runtime dependencies work in pure JS (ssh2's optional cpu-features native addon is not needed),
 # so skipping native rebuilds avoids requiring Visual Studio / Xcode / build-essential just to package.
 npmRebuild: false
