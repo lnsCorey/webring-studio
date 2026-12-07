@@ -1016,6 +1016,7 @@ export class RingCrawler {
           rememberValidators(itemsFetch);
           recordVerifiedDate(itemsFetch.url, itemsDoc.updatedAt);
         }
+        endorsementsFound += this.db.resolveThreadEndorsements();
       } catch (err) {
         noteDocumentError('items.json', err);
       }
@@ -1149,6 +1150,7 @@ export class RingCrawler {
     };
     const workers = Math.min(Math.max(1, Math.floor(concurrency)), friends.length);
     await Promise.all(Array.from({ length: workers }, worker));
+    this.db.resolveThreadEndorsements();
     this.db.pruneFeedOutsideWindow();
     return results;
   }

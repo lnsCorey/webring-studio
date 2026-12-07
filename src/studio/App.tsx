@@ -177,14 +177,16 @@ interface PublishSettingsState {
   atprotoPdsUrl?: string;
   publishFriendsList?: boolean;
   stripRelationshipTags?: boolean;
+  publishComments?: boolean;
   publishEndorsements?: boolean;
   redactItemSourceAuthors?: boolean;
   publishLlmsTxt?: boolean;
-  commentProvider?: 'none' | 'giscus' | 'utterances';
+  commentProvider?: 'none' | 'giscus' | 'utterances' | 'webring-hub';
   giscusRepo?: string;
   giscusRepoId?: string;
   giscusCategory?: string;
   giscusCategoryId?: string;
+  commentHubUrl?: string;
   analyticsEnabled?: boolean;
   analyticsMeasurementId?: string;
   analyticsRespectDnt?: boolean;
@@ -1303,6 +1305,7 @@ export const App: React.FC = () => {
     atprotoPdsUrl: 'https://bsky.social',
     publishFriendsList: false,
     stripRelationshipTags: true,
+    publishComments: false,
     publishEndorsements: false,
     redactItemSourceAuthors: false,
     commentProvider: 'none',
@@ -1310,6 +1313,7 @@ export const App: React.FC = () => {
     giscusRepoId: '',
     giscusCategory: 'General',
     giscusCategoryId: '',
+    commentHubUrl: '',
     analyticsEnabled: false,
     analyticsMeasurementId: '',
     analyticsRespectDnt: true,
@@ -1903,6 +1907,7 @@ export const App: React.FC = () => {
         atprotoPdsUrl: 'https://bsky.social',
         publishFriendsList: false,
         stripRelationshipTags: true,
+        publishComments: false,
         publishEndorsements: false,
         redactItemSourceAuthors: false,
         analyticsEnabled: false,
@@ -4943,6 +4948,28 @@ export const App: React.FC = () => {
                         Keeps real-world tags (<code>met</code>, <code>kin</code>,{' '}
                         <code>colleague</code>, <code>muse</code>) in local SQLite only and strips
                         them from public JSON.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(publishSettings.publishComments || publishSettings.publishEndorsements)}
+                      disabled={Boolean(publishSettings.publishEndorsements)}
+                      onChange={(e) =>
+                        handleUpdatePrivacySetting({ publishComments: e.target.checked })
+                      }
+                      className="mt-0.5 accent-indigo-500"
+                    />
+                    <div>
+                      <span className="font-semibold text-slate-200 block">
+                        Publish Peer Comment Threads on Your Profile
+                      </span>
+                      <span className="text-slate-400">
+                        Includes verified comments &amp; nested replies from your crawled friends in{' '}
+                        <code>/api/connections.json</code> so visitors can follow conversation
+                        threads directly under your posts.
                       </span>
                     </div>
                   </label>
@@ -8264,12 +8291,13 @@ export const App: React.FC = () => {
                   <div>
                     <h3 className="font-bold text-lg flex items-center gap-2">
                       <MessageSquare className="w-5 h-5 text-purple-400" />
-                      Real-Time Public Comment Threads (Optional — Giscus / Utterances)
+                      Live Comment Threads (Optional — Webring Hub / Giscus / Utterances)
                     </h3>
                     <p className="text-xs text-slate-400 mt-1">
-                      In addition to zero-setup pull-federated ring comments, you can optionally
-                      embed live real-time comment threads on every Wall Post on your static website
-                      powered by GitHub Discussions (Giscus) or GitHub Issues (Utterances).
+                      In addition to baked peer comment threads, you can optionally hydrate live
+                      conversation threads on your static website from a public Webring Hub (with
+                      Conversations &amp; Replies enabled), GitHub Discussions (Giscus), or GitHub
+                      Issues (Utterances).
                     </p>
                   </div>
                 </div>
@@ -8277,22 +8305,29 @@ export const App: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      Real-Time Comment Provider
+                      Live Comment Provider
                     </label>
                     <select
                       value={publishSettings.commentProvider || 'none'}
                       onChange={(e) =>
                         handleUpdatePrivacySetting({
-                          commentProvider: e.target.value as 'none' | 'giscus' | 'utterances',
+                          commentProvider: e.target.value as
+                            | 'none'
+                            | 'webring-hub'
+                            | 'giscus'
+                            | 'utterances',
                         })
                       }
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
                     >
                       <option value="none">
-                        None (Use Native Pull-Federated Ring Comments Only)
+                        None (Baked Static Ring Comments Only)
+                      </option>
+                      <option value="webring-hub">
+                        Webring Hub (Live Conversations &amp; Replies — Recommended)
                       </option>
                       <option value="giscus">
-                        Giscus (GitHub Discussions — Free, Real-Time, Recommended)
+                        Giscus (GitHub Discussions — Free, Real-Time)
                       </option>
                       <option value="utterances">
                         Utterances (GitHub Issues — Free, Lightweight)
@@ -8300,26 +8335,51 @@ export const App: React.FC = () => {
                     </select>
                   </div>
 
-                  {publishSettings.commentProvider &&
-                    publishSettings.commentProvider !== 'none' && (
-                      <div>
-                        <label className="block text-xs text-slate-400 mb-1">
-                          Public GitHub Repository (<code>username/repo</code>)
-                        </label>
-                        <input
-                          type="text"
-                          value={publishSettings.giscusRepo || ''}
-                          onChange={(e) =>
-                            setPublishSettings((prev) => ({ ...prev, giscusRepo: e.target.value }))
-                          }
-                          onBlur={() =>
-                            handleUpdatePrivacySetting({ giscusRepo: publishSettings.giscusRepo })
-                          }
-                          placeholder="e.g., alexrivera/alexrivera.github.io"
-                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
-                        />
-                      </div>
-                    )}
+                  {publishSettings.commentProvider === 'webring-hub' && (
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Public Webring Hub Base URL
+                      </label>
+                      <input
+                        type="url"
+                        value={publishSettings.commentHubUrl || ''}
+                        onChange={(e) =>
+                          setPublishSettings((prev) => ({
+                            ...prev,
+                            commentHubUrl: e.target.value,
+                          }))
+                        }
+                        onBlur={() =>
+                          handleUpdatePrivacySetting({
+                            commentHubUrl: publishSettings.commentHubUrl,
+                          })
+                        }
+                        placeholder="https://hub.example.org"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
+                      />
+                    </div>
+                  )}
+
+                  {(publishSettings.commentProvider === 'giscus' ||
+                    publishSettings.commentProvider === 'utterances') && (
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Public GitHub Repository (<code>username/repo</code>)
+                      </label>
+                      <input
+                        type="text"
+                        value={publishSettings.giscusRepo || ''}
+                        onChange={(e) =>
+                          setPublishSettings((prev) => ({ ...prev, giscusRepo: e.target.value }))
+                        }
+                        onBlur={() =>
+                          handleUpdatePrivacySetting({ giscusRepo: publishSettings.giscusRepo })
+                        }
+                        placeholder="e.g., alexrivera/alexrivera.github.io"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {publishSettings.commentProvider === 'giscus' && (
@@ -10237,16 +10297,21 @@ git push -u origin main --force`}
                       </ol>
                     </div>
 
-                    {/* Add-On 3: Dynamic CSP & Guestbook */}
+                    {/* Add-On 3: Profile Conversation Threads & Guestbook */}
                     <div className="space-y-2 pt-3 border-t border-slate-800/80">
                       <h4 className="font-bold text-sm text-emerald-300">
-                        3. Public Guestbook Widget (Giscus / Utterances) & Dynamic CSP Hardening
+                        3. Profile Conversation Threads (Static Peer Threads, Webring Hub, Giscus / Utterances) &amp; Dynamic CSP
                       </h4>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        In <strong>Publish & SFTP → Real-Time Public Comment Threads</strong>, you can
-                        also enable <strong>Giscus (GitHub Discussions)</strong> or{' '}
-                        <strong>Utterances (GitHub Issues)</strong> so visitors without Webring Studio
-                        can leave comments at the bottom of your wall.
+                        Enable <strong>Publish Peer Comment Threads on Your Profile</strong> in{' '}
+                        <strong>Privacy Settings</strong> to bake multi-level nested replies from
+                        crawled friends directly under your posts (with per-comment{' '}
+                        <strong>↩ Reply</strong> links). For real-time replies from non-friend
+                        community members without republishing, choose{' '}
+                        <strong>Webring Hub (Live Conversations &amp; Replies)</strong> in{' '}
+                        <strong>Publish → Live Comment Threads</strong> and enter your public
+                        Webring Hub URL — or choose <strong>Giscus</strong> /{' '}
+                        <strong>Utterances</strong> for GitHub-hosted threads and a Guestbook.
                       </p>
                       <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
                         <strong className="text-slate-200">
@@ -10281,7 +10346,11 @@ git push -u origin main --force`}
                         Webring Studio includes a full Model Context Protocol (MCP) JSON-RPC 2.0
                         server so local AI agents (Google Antigravity, Claude Desktop, Cursor,
                         Windsurf, or custom scripts) can manage your personas, publish posts, crawl
-                        friends, configure add-ons, and deploy your sites on your behalf.
+                        friends, configure add-ons, and deploy your sites on your behalf. Use{' '}
+                        <strong>Workspaces</strong> to scope MCP tokens to specific personas,{' '}
+                        <strong>Draft Steering</strong> to annotate agent drafts and save persistent
+                        steering rules, and <strong>Trust Boundary Badges</strong> to verify
+                        cryptographic provenance across your feeds.
                       </p>
                     </div>
 

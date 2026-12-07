@@ -788,39 +788,153 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
       document.body.className = 'theme-' + activeTheme + ' shell-' + template.shell + (template.light ? ' tpl-light' : '') + ' min-h-screen antialiased pb-20';
       applyAppearance(profile.appearance);
 
-      function buildDeepLink(action, targetUrl, title, mediaUrl, category) {
+      function buildDeepLink(action, targetUrl, title, mediaUrl, category, authorUrlOverride, authorNameOverride) {
         const params = new URLSearchParams();
         params.set('action', action);
         params.set('targetUrl', String(targetUrl || ''));
         if (title) params.set('title', String(title));
-        params.set('authorUrl', String(profile.siteUrl || ''));
-        params.set('authorName', String(profile.displayName || ''));
+        params.set('authorUrl', String(authorUrlOverride || profile.siteUrl || ''));
+        params.set('authorName', String(authorNameOverride || profile.displayName || ''));
         if (mediaUrl) params.set('mediaUrl', String(mediaUrl));
         if (category) params.set('category', String(category));
         return esc('webring://interact?' + params.toString());
       }
 
+      const MAX_THREAD_DEPTH = 6;
+      const liveHubCommentsByRoot = new Map();
+      const hubThreadCounts = new Map();
+      const commentCfgObj = profile.commentConfig || {};
+      const hubThreadBaseUrl = (function() {
+        if (commentCfgObj.provider !== 'webring-hub' || !commentCfgObj.hubUrl) return '';
+        try {
+          const u = new URL(String(commentCfgObj.hubUrl));
+          if (u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) {
+            return u.toString().replace(/\\/+$/, '');
+          }
+        } catch {}
+        return '';
+      })();
+
       function getEndorsementsFor(canonicalUrl) {
         return (connections.endorsements || []).filter(e => e.targetCanonicalUrl === canonicalUrl);
       }
 
-      function getCommentsFor(canonicalUrl) {
-        const fromEndorsements = getEndorsementsFor(canonicalUrl).filter(e => e.type === 'comment');
+      function getCommentPool(rootCanonicalUrl) {
+        const fromEndorsements = (connections.endorsements || [])
+          .filter(e => e.type === 'comment')
+          .map(e => ({
+            targetCanonicalUrl: e.targetCanonicalUrl,
+            authorSiteUrl: e.authorSiteUrl,
+            authorName: e.authorName,
+            commentary: e.commentary || '',
+            sourceItemUrl: e.sourceItemUrl,
+            createdAt: e.createdAt || ''
+          }));
         const fromOwn = (items.items || [])
-          .filter(i => i.type === 'comment' && i.targetUrl === canonicalUrl)
+          .filter(i => i.type === 'comment' && i.targetUrl)
           .map(i => ({
+            targetCanonicalUrl: i.targetUrl,
             authorSiteUrl: profile.siteUrl,
             authorName: profile.displayName,
-            commentary: i.commentary,
+            commentary: i.commentary || '',
             sourceItemUrl: i.canonicalUrl,
-            createdAt: i.createdAt
+            createdAt: i.createdAt || ''
           }));
-        const seen = new Set();
-        return [...fromEndorsements, ...fromOwn].filter(c => {
-          if (seen.has(c.sourceItemUrl)) return false;
-          seen.add(c.sourceItemUrl);
-          return true;
-        });
+        const fromHub = liveHubCommentsByRoot.get(rootCanonicalUrl) || [];
+        const byUrl = new Map();
+        for (const c of [...fromEndorsements, ...fromOwn, ...fromHub]) {
+          if (!c || !c.sourceItemUrl) continue;
+          const prev = byUrl.get(c.sourceItemUrl);
+          if (!prev || (!prev.commentary && c.commentary)) byUrl.set(c.sourceItemUrl, c);
+        }
+        return Array.from(byUrl.values());
+      }
+
+      function getCommentTreeFor(canonicalUrl) {
+        if (!canonicalUrl) return { roots: [], total: 0, flat: [] };
+        const pool = getCommentPool(canonicalUrl);
+        const byParent = new Map();
+        for (const c of pool) {
+          const parent = c.targetCanonicalUrl;
+          if (!parent || parent === c.sourceItemUrl) continue;
+          if (!byParent.has(parent)) byParent.set(parent, []);
+          byParent.get(parent).push(c);
+        }
+        for (const list of byParent.values()) {
+          list.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+        }
+        const visited = new Set([canonicalUrl]);
+        const flat = [];
+        function walk(parentUrl, depth) {
+          if (depth >= MAX_THREAD_DEPTH) return [];
+          const children = byParent.get(parentUrl) || [];
+          const out = [];
+          for (const c of children) {
+            if (visited.has(c.sourceItemUrl)) continue;
+            visited.add(c.sourceItemUrl);
+            flat.push(c);
+            out.push({ ...c, children: walk(c.sourceItemUrl, depth + 1) });
+          }
+          return out;
+        }
+        const roots = walk(canonicalUrl, 0);
+        return { roots, total: flat.length, flat };
+      }
+
+      function getCommentsFor(canonicalUrl) {
+        return getCommentTreeFor(canonicalUrl).flat;
+      }
+
+      function renderCommentTree(nodes, postTitle, depth, isTemplate) {
+        if (!nodes || !nodes.length) return '';
+        return nodes.map(c => {
+          const replyLink = buildDeepLink('comment', c.sourceItemUrl, postTitle, '', 'comment', c.authorSiteUrl, c.authorName);
+          const authorCls = isTemplate ? 'font-bold tpl-accent hover:underline' : 'accent-text font-bold text-indigo-300 hover:underline';
+          const cardCls = isTemplate ? 'wr-comment-card text-xs space-y-1' : 'wr-comment-card p-2.5 rounded-lg bg-black/20 border border-white/10 text-xs space-y-1';
+          const childHtml = c.children && c.children.length
+            ? '<div class="wr-thread-children">' + renderCommentTree(c.children, postTitle, depth + 1, isTemplate) + '</div>'
+            : '';
+          return '<div class="wr-comment-node">' +
+            '<div class="' + cardCls + '">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<a href="' + safeUrl(c.authorSiteUrl) + '" target="_blank" rel="noopener noreferrer" class="' + authorCls + '">' + esc(c.authorName || c.authorSiteUrl) + '</a>' +
+                '<span class="flex items-center gap-2 opacity-65">' +
+                  (c.createdAt ? '<span>' + relTimeTag(c.createdAt) + '</span>' : '') +
+                  '<a href="' + replyLink + '" class="hover:underline font-medium">↩ Reply</a>' +
+                '</span>' +
+              '</div>' +
+              '<div class="prose-block post-body opacity-90">' + renderMarkdown(c.commentary || '') + '</div>' +
+            '</div>' +
+            childHtml +
+          '</div>';
+        }).join('');
+      }
+
+      function renderThreadSectionInner(item, isTemplate) {
+        const tree = getCommentTreeFor(item.canonicalUrl);
+        const hubCount = hubThreadCounts.get(item.id) || 0;
+        const hasHubData = liveHubCommentsByRoot.has(item.canonicalUrl);
+        const showLoadBtn = hubThreadBaseUrl && hubCount > 0 && !hasHubData;
+        if (tree.total === 0 && !showLoadBtn) return '';
+        const hubLink = hubThreadBaseUrl && hasHubData
+          ? '<a href="' + safeUrl(hubThreadBaseUrl + '/social/') + '" target="_blank" rel="noopener noreferrer" class="text-[11px] opacity-70 hover:opacity-100 underline">View on Hub ↗</a>'
+          : '';
+        const loadBtn = showLoadBtn
+          ? '<button type="button" data-action="load-hub-thread" data-item-id="' + esc(item.id) + '" data-canonical="' + esc(item.canonicalUrl) + '" class="text-xs px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 font-medium">💬 Load ' + hubCount + ' live ' + (hubCount === 1 ? 'reply' : 'replies') + '</button>'
+          : '';
+        const header = tree.total > 0
+          ? '<div class="flex items-center justify-between gap-2"><p class="text-xs font-bold opacity-80">💬 Thread (' + tree.total + ')</p>' + hubLink + '</div>'
+          : '';
+        const body = tree.total > 0 ? renderCommentTree(tree.roots, item.title || '', 0, isTemplate) : '';
+        if (isTemplate) {
+          return '<div class="tpl-comments">' + header + body + loadBtn + '</div>';
+        }
+        return '<div class="mt-3 mb-3 pt-2.5 border-t border-white/10 space-y-2">' + header + body + loadBtn + '</div>';
+      }
+
+      function renderThreadSection(item, isTemplate) {
+        const inner = renderThreadSectionInner(item, isTemplate);
+        return '<div class="wr-thread-slot" data-thread-item="' + esc(item.id) + '" data-thread-canonical="' + esc(item.canonicalUrl) + '" data-thread-template="' + (isTemplate ? '1' : '0') + '">' + inner + '</div>';
       }
 
       window.toggleLiveCommentThread = function(containerId, canonicalUrl) {
@@ -1163,10 +1277,9 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
           ? 'bg-purple-500/20 text-purple-300'
           : 'bg-sky-500/20 text-sky-300';
         const endorsements = getEndorsementsFor(item.canonicalUrl).filter(e => e.type !== 'comment');
-        const comments = getCommentsFor(item.canonicalUrl);
         const isSelfPost = item.type === 'post' && (!item.targetUrl || item.targetUrl === item.canonicalUrl);
         const liveContainerId = 'live-comments-' + esc(item.id);
-        const hasLiveProvider = profile.commentConfig && profile.commentConfig.provider && profile.commentConfig.provider !== 'none';
+        const hasLiveProvider = Boolean(profile.commentConfig && (profile.commentConfig.provider === 'giscus' || profile.commentConfig.provider === 'utterances') && profile.commentConfig.giscusRepo);
 
         return \`
           <div class="card-surface rounded-xl p-4 flex flex-col justify-between \${item.type === 'post' ? 'md:col-span-2' : ''}">
@@ -1191,19 +1304,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
                   ↻ Endorsed by \${endorsements.map(e => esc(e.authorName)).join(', ')}
                 </div>
               \` : ''}
-              \${comments.length > 0 ? \`
-                <div class="mt-3 mb-3 pt-2.5 border-t border-white/10 space-y-2">
-                  <p class="text-xs font-bold opacity-80">💬 Comments (\${comments.length})</p>
-                  \${comments.map(c => \`
-                    <div class="p-2.5 rounded-lg bg-black/20 border border-white/10 text-xs space-y-1">
-                      <div class="flex items-center justify-between">
-                        <a href="\${safeUrl(c.authorSiteUrl)}" target="_blank" rel="noopener noreferrer" class="accent-text font-bold text-indigo-300 hover:underline">\${esc(c.authorName)}</a>
-                      </div>
-                      <div class="prose-block post-body opacity-90">\${renderMarkdown(c.commentary || '')}</div>
-                    </div>
-                  \`).join('')}
-                </div>
-              \` : ''}
+              \${renderThreadSection(item, false)}
               <div id="\${liveContainerId}" class="hidden mt-3 mb-3 p-3 rounded-xl bg-black/30 border border-indigo-500/30"></div>
             </div>
             <div class="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1295,6 +1396,8 @@ ${AVATAR_PAGE_SCRIPT}
         const action = button.getAttribute('data-action');
         if (action === 'live-thread') {
           window.toggleLiveCommentThread(button.getAttribute('data-container'), button.getAttribute('data-canonical'));
+        } else if (action === 'load-hub-thread') {
+          loadHubThreadForItem(button.getAttribute('data-item-id'), button.getAttribute('data-canonical'), button);
         } else if (action === 'guestbook') {
           window.openGuestbook();
         }
@@ -1437,8 +1540,8 @@ ${AVATAR_PAGE_SCRIPT}
         root.innerHTML = renderTemplatePage({
           shell: template.shell, profile, albums: allAlbums, items: allItems, friends: allFriends,
           endorsementCount: (connections.endorsements || []).length, layout: visibleBlocks,
-          blockRenderers, section, emptyNote, albumHref, albumCover, albumShownExpanded, albumPhotoTotal, albumPhotosLabel, albumPeek, renderAlbumPost, timelineEntries, esc, safeUrl, buildDeepLink, getEndorsementsFor, getCommentsFor, renderMarkdown, markdownToPlainText, relTimeTag,
-          hasLiveProvider: Boolean(commentCfg.provider && commentCfg.provider !== 'none'),
+          blockRenderers, section, emptyNote, albumHref, albumCover, albumShownExpanded, albumPhotoTotal, albumPhotosLabel, albumPeek, renderAlbumPost, timelineEntries, esc, safeUrl, buildDeepLink, getEndorsementsFor, getCommentsFor, getCommentTreeFor, renderThreadSection, renderMarkdown, markdownToPlainText, relTimeTag,
+          hasLiveProvider: Boolean((commentCfg.provider === 'giscus' || commentCfg.provider === 'utterances') && commentCfg.giscusRepo),
           webringBars, headerAdHtml, inFeedAdHtml, footerAdHtml, footerHtml, olderPostsHtml, archiveView, webringLogoUrl
         });
       } else {
@@ -1542,6 +1645,83 @@ ${AVATAR_PAGE_SCRIPT}
         } catch (err) {
           console.warn('Interactive extras unavailable:', err);
         }
+      }
+
+      // Live Hub thread hydration (optional, when commentConfig.provider === 'webring-hub')
+      function flattenHubThreadChildren(parentNode, out) {
+        if (!parentNode || !Array.isArray(parentNode.children)) return;
+        const parentCanonical = String(parentNode.canonicalUrl || '');
+        for (const child of parentNode.children) {
+          if (!child || !child.canonicalUrl) continue;
+          const isHidden = Boolean(child.hidden);
+          const hasChildren = Array.isArray(child.children) && child.children.length > 0;
+          if (isHidden && !hasChildren) continue;
+          out.push({
+            targetCanonicalUrl: String(child.targetUrl || parentCanonical),
+            authorSiteUrl: String(child.siteUrl || ''),
+            authorName: String(child.displayName || child.handle || child.did || 'Member'),
+            commentary: isHidden ? '_[removed by moderator]_' : String(child.commentary || child.title || ''),
+            sourceItemUrl: String(child.canonicalUrl),
+            createdAt: String(child.createdAt || child.publishedAt || '')
+          });
+          flattenHubThreadChildren(child, out);
+        }
+      }
+
+      function refreshThreadSlots(itemId, canonicalUrl) {
+        const item = allItems.find(i => i && (i.id === itemId || i.canonicalUrl === canonicalUrl));
+        if (!item) return;
+        const slots = root.querySelectorAll('.wr-thread-slot');
+        for (const slot of slots) {
+          if (slot.getAttribute('data-thread-item') === item.id || slot.getAttribute('data-thread-canonical') === item.canonicalUrl) {
+            const isTpl = slot.getAttribute('data-thread-template') === '1';
+            slot.innerHTML = renderThreadSectionInner(item, isTpl);
+          }
+        }
+      }
+
+      async function loadHubThreadForItem(itemId, canonicalUrl, triggerBtn) {
+        if (!hubThreadBaseUrl || !profile.did || !itemId) return;
+        if (triggerBtn) triggerBtn.disabled = true;
+        try {
+          const url = hubThreadBaseUrl + '/api/ext/social/v1/thread?did=' + encodeURIComponent(profile.did) + '&id=' + encodeURIComponent(itemId);
+          const res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+          if (!res.ok) return;
+          const data = await res.json();
+          const flattened = [];
+          if (data && data.root) flattenHubThreadChildren(data.root, flattened);
+          liveHubCommentsByRoot.set(canonicalUrl, flattened);
+          refreshThreadSlots(itemId, canonicalUrl);
+        } catch {
+          if (triggerBtn) triggerBtn.disabled = false;
+        }
+      }
+
+      const isPreviewPage = ${preview ? 'true' : 'false'};
+      if (!isPreviewPage && !window.__WEBRING_ALBUM_ID__ && hubThreadBaseUrl && profile.did) {
+        (async function hydrateHubThreads() {
+          try {
+            const res = await fetch(hubThreadBaseUrl + '/api/ext/social/v1/thread-counts?did=' + encodeURIComponent(profile.did), {
+              credentials: 'omit',
+              referrerPolicy: 'no-referrer'
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const counts = (data && data.counts && typeof data.counts === 'object') ? data.counts : {};
+            const toHydrate = [];
+            for (const item of allItems) {
+              const n = Number(counts[item.id] || 0);
+              if (n > 0) {
+                hubThreadCounts.set(item.id, n);
+                toHydrate.push(item);
+              }
+            }
+            // Auto-hydrate up to the first 10 posts with Hub replies; show click-to-load for any additional posts
+            const autoItems = toHydrate.slice(0, 10);
+            for (const extra of toHydrate.slice(10)) refreshThreadSlots(extra.id, extra.canonicalUrl);
+            await Promise.all(autoItems.map(item => loadHubThreadForItem(item.id, item.canonicalUrl, null)));
+          } catch {}
+        })();
       }
 
       // Loading an archive month appends its posts in the page's layout

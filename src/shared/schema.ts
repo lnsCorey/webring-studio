@@ -200,11 +200,12 @@ export const THEME_LABELS: Record<ProfileTheme, string> = {
  * Profile Document (/api/profile.json)
  */
 export const CommentConfigSchema = z.object({
-  provider: z.enum(['none', 'giscus', 'utterances']).default('none'),
+  provider: z.enum(['none', 'giscus', 'utterances', 'webring-hub']).default('none'),
   giscusRepo: z.string().optional(),
   giscusRepoId: z.string().optional(),
   giscusCategory: z.string().optional(),
   giscusCategoryId: z.string().optional(),
+  hubUrl: z.string().optional(),
 });
 export type CommentConfig = z.infer<typeof CommentConfigSchema>;
 
