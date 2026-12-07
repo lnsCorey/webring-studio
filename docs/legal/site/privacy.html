@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Webring Studio</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #0b1120; --surface: #111827; --text: #e5e7eb; --muted: #9ca3af; --accent: #818cf8; --border: #1f2937; }
+    @media (prefers-color-scheme: light) { :root { --bg: #f8fafc; --surface: #ffffff; --text: #0f172a; --muted: #475569; --accent: #4f46e5; --border: #e2e8f0; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.65; }
+    header, main, footer { max-width: 760px; margin: 0 auto; padding: 1.5rem; }
+    header { border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 1rem; }
+    nav a { color: var(--accent); text-decoration: none; margin-left: 1rem; font-size: 0.95rem; font-weight: 600; }
+    nav a:hover, nav a:focus-visible { text-decoration: underline; }
+    main { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; margin-top: 1.5rem; padding: 2rem; }
+    h1 { margin-top: 0; font-size: 1.75rem; }
+    h2 { margin-top: 1.75rem; font-size: 1.15rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.5rem; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; padding: 0.1em 0.35em; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); }
+    a { color: var(--accent); }
+    footer { color: var(--muted); font-size: 0.85rem; text-align: center; padding-bottom: 2.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Webring Studio</strong>
+    <nav aria-label="Legal and support">
+      <a href="privacy.html" aria-current="page">Privacy Policy</a>
+      <a href="terms.html">Terms of Service</a>
+      <a href="support.html">Support</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Privacy Policy</h1>
+    <p class="meta">
+      <strong>Effective Date:</strong> December 7, 2026 &middot;
+      <strong>Publisher:</strong> Corey Lines &middot;
+      <strong>Contact:</strong> <code>&lt;SUPPORT_EMAIL_PLACEHOLDER&gt;</code>
+    </p>
+
+    <p>Webring Studio is a local-first desktop application for creating and publishing personal websites, photo albums, and decentralized webring feeds. <strong>We do not collect, sell, rent, or transmit your personal data to Corey Lines.</strong></p>
+    <p>For Apple App Store Privacy Nutrition Labels, Webring Studio's data practice is <strong>Data Not Collected</strong>.</p>
+
+    <h2>1. Data Stored Locally on Your Device</h2>
+    <p>All content you create or manage in Webring Studio is stored exclusively on your own computer:</p>
+    <ul>
+      <li><strong>Profile, posts, albums, friends, notes, and settings:</strong> Stored in local SQLite database files inside your operating system's application data directory (or inside the macOS App Sandbox container).</li>
+      <li><strong>Cryptographic keys and publishing credentials:</strong> Ed25519 signing keys, GitHub tokens, SFTP/FTP passwords, and proxy credentials are encrypted using your operating system's native secure storage (macOS Keychain, Windows DPAPI, or Linux Secret Service).</li>
+      <li><strong>Media files and backups:</strong> Stored in local folders on your device that you control.</li>
+    </ul>
+    <p>We operate no servers that store your databases, keys, passwords, or private notes, and we cannot access or recover them for you.</p>
+
+    <h2>2. Analytics, Telemetry, and Crash Reporting</h2>
+    <p>Webring Studio <strong>does not</strong> include built-in analytics, usage tracking, advertising SDKs, or automatic crash reporting. We do not track how you use the app.</p>
+
+    <h2>3. User-Initiated Network Connections</h2>
+    <p>Webring Studio only makes network connections when you explicitly configure or trigger a feature. Data travels directly between your device and the third-party destination you chose:</p>
+    <ul>
+      <li><strong>Publishing your site:</strong> Connecting to GitHub (via OAuth/API), an SFTP/FTP server, or a Community Relay you configure to upload your static site files.</li>
+      <li><strong>Friend &amp; webring crawling:</strong> Fetching public JSON feeds, profiles, and media from URLs of friends and webrings you choose to follow.</li>
+      <li><strong>Webring Hubs (optional):</strong> Registering your public site URL, searching directories, or syncing comments with third-party Webring Hub servers you opt into.</li>
+      <li><strong>Federation (optional):</strong> Cross-posting or pulling replies from Bluesky (ATProto) or Fediverse (ActivityPub) accounts you explicitly connect.</li>
+      <li><strong>Local servers (loopback only):</strong> The optional Local Preview Server and Local MCP (AI Agent) HTTP server bind strictly to <code>127.0.0.1</code> (your own machine) and are not exposed to the public internet.</li>
+    </ul>
+    <p>Each third-party host, Hub, or federated service you connect to is governed by its own privacy policy.</p>
+
+    <h2>4. Optional Static-Site Add-Ons (Google Analytics &amp; AdSense)</h2>
+    <p>Webring Studio includes optional settings that let you embed Google Analytics (GA4) or Google AdSense into <strong>your own exported static website</strong>. These add-ons are disabled by default, are never loaded inside the Webring Studio desktop application itself, and only affect visitors to your independently hosted website if you enable them.</p>
+
+    <h2>5. Children's Privacy</h2>
+    <p>Webring Studio does not knowingly collect personal information from anyone, including children under 13 (or the applicable age of digital consent in your jurisdiction).</p>
+
+    <h2>6. Changes to This Policy</h2>
+    <p>If we update this Privacy Policy, we will post the revised version at <a href="https://studio.lines2code.com/privacy.html">https://studio.lines2code.com/privacy.html</a> and update the Effective Date above.</p>
+
+    <h2>7. Contact</h2>
+    <p>Questions about this Privacy Policy? Contact Corey Lines at <code>&lt;SUPPORT_EMAIL_PLACEHOLDER&gt;</code>.</p>
+  </main>
+  <footer>
+    Copyright &copy; 2026 Corey Lines. All rights reserved.
+  </footer>
+</body>
+</html>

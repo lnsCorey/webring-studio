@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support — Webring Studio</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #0b1120; --surface: #111827; --text: #e5e7eb; --muted: #9ca3af; --accent: #818cf8; --border: #1f2937; }
+    @media (prefers-color-scheme: light) { :root { --bg: #f8fafc; --surface: #ffffff; --text: #0f172a; --muted: #475569; --accent: #4f46e5; --border: #e2e8f0; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.65; }
+    header, main, footer { max-width: 760px; margin: 0 auto; padding: 1.5rem; }
+    header { border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 1rem; }
+    nav a { color: var(--accent); text-decoration: none; margin-left: 1rem; font-size: 0.95rem; font-weight: 600; }
+    nav a:hover, nav a:focus-visible { text-decoration: underline; }
+    main { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; margin-top: 1.5rem; padding: 2rem; }
+    h1 { margin-top: 0; font-size: 1.75rem; }
+    h2 { margin-top: 1.75rem; font-size: 1.15rem; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; padding: 0.1em 0.35em; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); }
+    a { color: var(--accent); }
+    footer { color: var(--muted); font-size: 0.85rem; text-align: center; padding-bottom: 2.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Webring Studio</strong>
+    <nav aria-label="Legal and support">
+      <a href="privacy.html">Privacy Policy</a>
+      <a href="terms.html">Terms of Service</a>
+      <a href="support.html" aria-current="page">Support</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Webring Studio Support</h1>
+    <p>Need help with Webring Studio on macOS, Windows, or Linux?</p>
+
+    <h2>Contact Support</h2>
+    <ul>
+      <li><strong>Email:</strong> <code>&lt;SUPPORT_EMAIL_PLACEHOLDER&gt;</code></li>
+      <li><strong>Bug reports &amp; feature requests:</strong> <a href="https://github.com/lnsCorey/webring-studio/issues">GitHub Issues</a></li>
+      <li><strong>Documentation:</strong> Built into the app under <strong>Help &amp; Deploy Guide</strong>, and in the <a href="https://github.com/lnsCorey/webring-studio">Webring Studio repository</a>.</li>
+    </ul>
+
+    <h2>Before You Write</h2>
+    <p>Including these details helps us diagnose issues faster:</p>
+    <ul>
+      <li>Your operating system and version (e.g. macOS 15.x Apple Silicon).</li>
+      <li>Your Webring Studio version.</li>
+      <li>Steps to reproduce the issue (please never send private keys, recovery phrases, or passwords).</li>
+    </ul>
+
+    <h2>Backups &amp; Recovery</h2>
+    <p>Webring Studio is local-first: your SQLite database, media, and signing keys live only on your device. You can export encrypted portable vaults or set up automatic backups under <strong>Settings &rarr; Data</strong>.</p>
+  </main>
+  <footer>
+    Copyright &copy; 2026 Corey Lines. All rights reserved.
+  </footer>
+</body>
+</html>
