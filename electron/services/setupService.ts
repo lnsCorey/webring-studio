@@ -259,6 +259,15 @@ export async function getSetupStatus(
   }
 
   const next = steps.find((s) => s.state !== 'done');
+  const isSecondaryPersona = ctx.persona.id !== 'default';
+  const rawSlugSource = named ? profile.displayName.trim() : ctx.persona.label?.trim() || '';
+  const slug = rawSlugSource
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50);
+  const suggestedRepoName = isSecondaryPersona ? slug || 'webring-site' : undefined;
+
   return {
     steps,
     nextStep: next ? next.id : null,
@@ -266,6 +275,11 @@ export async function getSetupStatus(
     dismissed: Boolean(setupState.dismissedAt),
     deployMethod,
     ...(githubLogin ? { githubLogin } : {}),
+    ...(settings.githubOwner ? { githubOwner: settings.githubOwner } : {}),
+    ...(settings.githubRepo ? { githubRepo: settings.githubRepo } : {}),
+    ...(settings.githubBranch ? { githubBranch: settings.githubBranch } : {}),
+    isSecondaryPersona,
+    ...(suggestedRepoName ? { suggestedRepoName } : {}),
     ...(settings.relayUrl ? { relayUrl: settings.relayUrl } : {}),
     ...(settings.relayHandle ? { relayHandle: settings.relayHandle } : {}),
     ...(settings.host ? { remoteHost: settings.host } : {}),
@@ -313,7 +327,13 @@ export async function connectGitHub(
  */
 export async function configureGitHubSite(
   ctx: ActivePersonaContext,
-  options: { repoName?: string; allowAddressChange?: boolean } = {},
+  options: {
+    owner?: string;
+    repoName?: string;
+    branch?: string;
+    allowAddressChange?: boolean;
+    allowExistingRepo?: boolean;
+  } = {},
   deps: SetupDeps = {}
 ): Promise<ConfigureSiteResult> {
   const token = storedGitHubToken(ctx);
@@ -321,10 +341,17 @@ export async function configureGitHubSite(
   const user = await cachedGitHubUser(ctx, token, deps);
   if (!user) throw new Error('GitHub no longer accepts the saved sign-in. Sign in again.');
 
-  const owner = user.login;
+  const owner = (options.owner || user.login).trim();
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
+    throw new Error('A GitHub owner/organization name can only use letters, numbers, and hyphens.');
+  }
   const repo = (options.repoName || `${owner}.github.io`).trim();
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
     throw new Error('A repository name can only use letters, numbers, ".", "-" and "_".');
+  }
+  const requestedBranch = (options.branch || '').trim();
+  if (requestedBranch && (!/^[A-Za-z0-9._/-]{1,100}$/.test(requestedBranch) || requestedBranch.includes('..'))) {
+    throw new Error('Branch name contains invalid characters.');
   }
 
   const profile = ctx.db.getProfile();
@@ -342,20 +369,20 @@ export async function configureGitHubSite(
     );
   }
 
-  const result = await githubApi(ctx, deps).createPagesRepo(token, owner, repo);
+  const isOrg = owner.toLowerCase() !== user.login.toLowerCase();
+  const result = await githubApi(ctx, deps).createPagesRepo(token, owner, repo, { isOrg });
   if (result.status === 'error') throw new Error(result.message);
   if (result.status === 'exists') {
     if (!result.canPush) throw new Error(`${owner}/${repo} exists but this sign-in can't publish to it.`);
-    if (!result.isEmpty && !result.publishedByStudio) {
+    if (!result.isEmpty && !result.publishedByStudio && !options.allowExistingRepo) {
       throw new Error(
-        `You already have a repository called ${repo} with other files in it, so Studio won't overwrite it. ` +
-          'Choose another name, such as "webring" (your site would then be at ' +
-          `${githubPagesSiteUrl(owner, 'webring')}).`
+        `You already have a repository called ${owner}/${repo} with other files in it, so Studio won't overwrite it without confirmation. ` +
+          'Choose another name or confirm using this existing repository.'
       );
     }
   }
-  // A <login>.github.io repo is served from its default branch; other repos use gh-pages
-  const branch = isUserPagesRepo(owner, repo) ? result.defaultBranch : 'gh-pages';
+  // A <login>.github.io repo is served from its default branch; other repos use gh-pages unless overridden
+  const branch = requestedBranch || (isUserPagesRepo(owner, repo) ? result.defaultBranch : 'gh-pages');
 
   // A handle still showing the placeholder address follows the new one
   const placeholderHandle = !profile.handle || profile.handle === new URL(PLACEHOLDER_SITE_URL).hostname;

@@ -189,8 +189,13 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:github-login-poll', loginId, options),
   githubConnectToken: (token: string, options?: { allowPlaintext?: boolean }) =>
     ipcRenderer.invoke('studio:github-connect-token', token, options),
-  setupConfigureSite: (options?: { repoName?: string; allowAddressChange?: boolean }) =>
-    ipcRenderer.invoke('studio:setup-configure-site', options),
+  setupConfigureSite: (options?: {
+    owner?: string;
+    repoName?: string;
+    branch?: string;
+    allowAddressChange?: boolean;
+    allowExistingRepo?: boolean;
+  }) => ipcRenderer.invoke('studio:setup-configure-site', options),
   setupPublish: (options?: { includeAgentChanges?: boolean }) => ipcRenderer.invoke('studio:setup-publish', options),
   setupCheckLive: () => ipcRenderer.invoke('studio:setup-check-live'),
   setupDismiss: (dismissed: boolean) => ipcRenderer.invoke('studio:setup-dismiss', dismissed),

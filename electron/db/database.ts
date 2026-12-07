@@ -396,16 +396,18 @@ export interface PublishSettings {
   atprotoPdsUrl?: string;
   publishFriendsList?: boolean;
   stripRelationshipTags?: boolean;
+  publishComments?: boolean;
   publishEndorsements?: boolean;
   publishWebringHub?: boolean;
   redactItemSourceAuthors?: boolean;
   /** Opt-in: emit a static, zero-JS /llms.txt public knowledge index at the site root. */
   publishLlmsTxt?: boolean;
-  commentProvider?: 'none' | 'giscus' | 'utterances';
+  commentProvider?: 'none' | 'giscus' | 'utterances' | 'webring-hub';
   giscusRepo?: string;
   giscusRepoId?: string;
   giscusCategory?: string;
   giscusCategoryId?: string;
+  commentHubUrl?: string;
   // Add-On 1: Google Analytics (GA4)
   analyticsEnabled?: boolean;
   analyticsMeasurementId?: string;
@@ -2364,6 +2366,7 @@ export class StudioDatabase {
             atprotoPdsUrl: 'https://bsky.social',
             publishFriendsList: false,
             stripRelationshipTags: true,
+            publishComments: false,
             publishEndorsements: false,
             publishWebringHub: false,
             redactItemSourceAuthors: false,
@@ -2389,6 +2392,7 @@ export class StudioDatabase {
       atprotoPdsUrl: 'https://bsky.social',
       publishFriendsList: false,
       stripRelationshipTags: true,
+      publishComments: false,
       publishEndorsements: false,
       publishWebringHub: false,
       redactItemSourceAuthors: false,
@@ -2397,6 +2401,7 @@ export class StudioDatabase {
       giscusRepoId: '',
       giscusCategory: 'General',
       giscusCategoryId: '',
+      commentHubUrl: '',
       analyticsEnabled: false,
       analyticsMeasurementId: '',
       analyticsRespectDnt: true,
@@ -2421,6 +2426,7 @@ export class StudioDatabase {
       publishSettings[field] = storedPublish[field] ? STORED_SECRET_PLACEHOLDER : '';
     }
 
+    const cleanCommentHubUrl = (publishSettings.commentHubUrl || '').trim().replace(/\/+$/, '');
     const commentConfig =
       publishSettings.commentProvider && publishSettings.commentProvider !== 'none'
         ? {
@@ -2429,6 +2435,9 @@ export class StudioDatabase {
             giscusRepoId: publishSettings.giscusRepoId || '',
             giscusCategory: publishSettings.giscusCategory || 'General',
             giscusCategoryId: publishSettings.giscusCategoryId || '',
+            ...(publishSettings.commentProvider === 'webring-hub' && cleanCommentHubUrl
+              ? { hubUrl: cleanCommentHubUrl }
+              : {}),
           }
         : undefined;
 
@@ -6824,6 +6833,81 @@ export class StudioDatabase {
       );
   }
 
+  /**
+   * Resolves multi-level comment replies from `network_feed` into `endorsements` so threads
+   * rooted at our own site's posts/items include replies-to-comments (e.g. Friend C replying to
+   * Friend A's comment on our post), regardless of the order friends were crawled.
+   */
+  public resolveThreadEndorsements(maxDepth = 6): number {
+    const mySiteUrl = normalizeSiteUrl(this.getProfile().siteUrl);
+    if (!mySiteUrl) return 0;
+
+    const existingComments = this.db
+      .prepare("SELECT author_site_url, source_item_url FROM endorsements WHERE type = 'comment'")
+      .all() as Array<{ author_site_url: string; source_item_url: string }>;
+
+    const knownThreadUrls = new Set<string>();
+    const existingKeys = new Set<string>();
+    for (const row of existingComments) {
+      if (row.source_item_url) knownThreadUrls.add(String(row.source_item_url));
+      existingKeys.add(`${row.author_site_url}\0${row.source_item_url}`);
+    }
+
+    const feedComments = this.db
+      .prepare(
+        `SELECT friend_site_url, friend_name, friend_avatar_url, canonical_url, target_url,
+                commentary, created_at, verified_signature
+         FROM network_feed
+         WHERE entry_type = 'comment' AND target_url != ''`
+      )
+      .all() as Array<{
+      friend_site_url: string;
+      friend_name: string;
+      friend_avatar_url: string;
+      canonical_url: string;
+      target_url: string;
+      commentary: string;
+      created_at: string;
+      verified_signature: number;
+    }>;
+
+    let added = 0;
+    for (let depth = 0; depth < maxDepth; depth++) {
+      let roundAdded = 0;
+      for (const row of feedComments) {
+        const targetUrl = String(row.target_url || '');
+        const sourceUrl = String(row.canonical_url || '');
+        const authorSiteUrl = String(row.friend_site_url || '');
+        if (!targetUrl || !sourceUrl || targetUrl === sourceUrl) continue;
+        if (!isUrlWithinSite(targetUrl, mySiteUrl) && !knownThreadUrls.has(targetUrl)) continue;
+
+        const key = `${authorSiteUrl}\0${sourceUrl}`;
+        if (!existingKeys.has(key)) {
+          this.upsertEndorsement({
+            targetCanonicalUrl: targetUrl,
+            authorSiteUrl,
+            authorName: String(row.friend_name || ''),
+            authorAvatarUrl: String(row.friend_avatar_url || ''),
+            type: 'comment',
+            commentary: String(row.commentary || ''),
+            sourceItemUrl: sourceUrl,
+            createdAt: String(row.created_at || ''),
+            verifiedSignature: Boolean(row.verified_signature),
+          });
+          existingKeys.add(key);
+          added++;
+          roundAdded++;
+        }
+        if (!knownThreadUrls.has(sourceUrl)) {
+          knownThreadUrls.add(sourceUrl);
+          roundAdded++;
+        }
+      }
+      if (roundAdded === 0) break;
+    }
+    return added;
+  }
+
   /** The main feed: posts, endorsements and album cards. An album's photos are in getFeedAlbumPhotos. */
   public getNetworkFeed(): NetworkFeedEntry[] {
     const rows = this.db
@@ -7246,9 +7330,14 @@ export class StudioDatabase {
       : [];
 
     const webringList = this.getWebrings();
-    const exportedEndorsements: EndorsementItem[] = publishSettings?.publishEndorsements
-      ? this.getCuratedEndorsements({ forExport: true }).entries
-      : [];
+    const includeComments = Boolean(publishSettings?.publishComments || publishSettings?.publishEndorsements);
+    const includeOtherEndorsements = Boolean(publishSettings?.publishEndorsements);
+    const exportedEndorsements: EndorsementItem[] =
+      includeComments || includeOtherEndorsements
+        ? this.getCuratedEndorsements({ forExport: true }).entries.filter((e) =>
+            e.type === 'comment' ? includeComments : includeOtherEndorsements
+          )
+        : [];
 
     const connectionsUnsigned: ConnectionsDocument = {
       schemaVersion: WEBRING_SCHEMA_VERSION,

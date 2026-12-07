@@ -70,9 +70,11 @@ export const TEMPLATE_CSS = String.raw`
     .tpl-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; }
     .tpl-actions a, .tpl-actions button { padding: 0.35rem 0.7rem; border-radius: 0.5rem; opacity: 0.8; }
     .tpl-actions a:hover, .tpl-actions button:hover { opacity: 1; background: color-mix(in srgb, var(--accent, var(--tpl-accent)) 12%, transparent); color: var(--accent, var(--tpl-accent)); }
-    .tpl-comments { margin-top: 0.5rem; display: grid; gap: 0.4rem; font-size: 0.8rem; }
+    .tpl-comments { margin-top: 0.5rem; display: grid; gap: 0.45rem; font-size: 0.8rem; }
     .tpl-event { margin-top: 0.4rem; padding: 0.45rem 0.7rem; border-radius: 0.5rem; border: 1px solid var(--tpl-line); display: grid; gap: 0.15rem; }
-    .tpl-comments div { padding: 0.45rem 0.7rem; border-radius: 0.9rem; background: color-mix(in srgb, currentColor 6%, transparent); }
+    .wr-comment-card { padding: 0.5rem 0.75rem; border-radius: 0.75rem; background: color-mix(in srgb, currentColor 6%, transparent); border: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+    .wr-thread-children { margin-top: 0.4rem; margin-left: 0.75rem; padding-left: 0.75rem; border-left: 2px solid color-mix(in srgb, currentColor 16%, transparent); display: grid; gap: 0.4rem; }
+    .wr-thread-slot:empty { display: none; }
     .tpl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
     @media (max-width: 420px) { .tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (min-width: 1200px) { .ip-page .tpl-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -391,9 +393,7 @@ export function renderTemplatePage(ctx: any): string {
       (item.mediaUrl ? '<img src="' + safeUrl(item.mediaUrl) + '" alt="" class="tpl-media" />' : '') +
       ((item.tags || []).length ? '<p class="text-xs tpl-accent mt-1">' + item.tags.map((t: string) => '#' + esc(t)).join(' ') + '</p>' : '') +
       (r.endorsements.length ? '<p class="text-xs tpl-muted mt-1">↻ ' + r.endorsements.map((e: any) => esc(e.authorName)).join(', ') + '</p>' : '') +
-      (r.comments.length
-        ? '<div class="tpl-comments">' + r.comments.map((c: any) => '<div><a href="' + safeUrl(c.authorSiteUrl) + '" target="_blank" rel="noopener noreferrer" class="font-bold tpl-accent">' + esc(c.authorName) + '</a><div class="prose-block post-body mt-0.5">' + ctx.renderMarkdown(c.commentary || '') + '</div></div>').join('') + '</div>'
-        : '') +
+      (ctx.renderThreadSection ? ctx.renderThreadSection(item, true) : '') +
       '<div id="live-comments-' + esc(item.id) + '" class="hidden mt-2"></div>';
   };
   const typeLabel = (item: any) => {

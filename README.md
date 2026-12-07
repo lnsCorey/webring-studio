@@ -54,7 +54,10 @@ Your social history, knowledge, and identity remain yours regardless of which AI
 ## Highlights
 
 - Profile, **Now** status, wall posts (with Markdown toolbar & code blocks), events, asks/offers, vouches, threaded replies, likes, shares and photo albums
+- **Profile Conversation Threads (Static + Live Hub Hydration):** opt-in **Publish Peer Comment Threads** bakes multi-level nested replies from crawled friends into `/api/connections.json` (with per-comment **Reply** deep-links), and optional **Webring Hub** live thread hydration pulls real-time nested threads from your public Hub's `social` extension in a single batch-count request
 - **Friends & Circle:** private-by-default social graph, **★ Your Circle** inner-circle view in the Neighborhood Feed, mute/block, and **local gravity-decay feed ranking** ("Tune My Feed" sliders persisted in SQLite)
+- **Trust Boundary Badging, Agent Steering & Guild Presets:** cryptographic trust-level badges across feeds, inline draft annotations with persistent agent steering rules, and one-click guild onboarding presets
+- **Workspaces & Multi-Column Site Structures:** 0-or-more M:N **Workspaces** with workspace-scoped MCP tokens, plus customizable multi-column profile layouts
 - **Communities & Opt-In Webring Kiosk:** join private-by-default `webring-hub-php` communities (with 3-tier `private`/`members`/`public` visibility), browse Sister Communities, surf opted-in members via `Prev / Random / Next`, and emit a zero-JS `<nav class="community-bar">` on public opt-in profiles
 - **Blind Community Relay hosting:** 1-click quick-pick onboarding onto any `webring-hub-php` Relay (a dumb static file store for your locally Ed25519-signed site — zero GitHub/DNS required)
 - **Zero-backend identity recovery:** 12/24-word Ed25519 recovery seed phrases (offered right in onboarding), AES-256-GCM `.webring-vault` portable backups (SQLite + keys, safe for iCloud/Google Drive), and **M-of-N Social Recovery** with trusted Guardians
@@ -62,7 +65,7 @@ Your social history, knowledge, and identity remain yours regardless of which AI
 - Multiple **personas**, fully separated from one another
 - Scheduled syncing and publishing, running from the menu bar
 - An MCP server so AI agents can work with Studio for you
-- Optional add-ons: Google Analytics, AdSense and GitHub-based comments (all off by default)
+- Optional add-ons: Google Analytics, AdSense and live comment threads via Webring Hub, Giscus, or Utterances (all off by default)
 
 ## Installation
 

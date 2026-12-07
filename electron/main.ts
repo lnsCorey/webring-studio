@@ -1821,11 +1821,25 @@ function registerIpcHandlers() {
       allowPlaintext: options?.allowPlaintext === true,
     })
   );
-  ipcMain.handle('studio:setup-configure-site', (_e, options?: { repoName?: string; allowAddressChange?: boolean }) =>
-    configureGitHubSite(personaManager.getActiveContext(), {
-      repoName: typeof options?.repoName === 'string' && options.repoName.trim() ? options.repoName.trim() : undefined,
-      allowAddressChange: options?.allowAddressChange === true,
-    })
+  ipcMain.handle(
+    'studio:setup-configure-site',
+    (
+      _e,
+      options?: {
+        owner?: string;
+        repoName?: string;
+        branch?: string;
+        allowAddressChange?: boolean;
+        allowExistingRepo?: boolean;
+      }
+    ) =>
+      configureGitHubSite(personaManager.getActiveContext(), {
+        owner: typeof options?.owner === 'string' && options.owner.trim() ? options.owner.trim() : undefined,
+        repoName: typeof options?.repoName === 'string' && options.repoName.trim() ? options.repoName.trim() : undefined,
+        branch: typeof options?.branch === 'string' && options.branch.trim() ? options.branch.trim() : undefined,
+        allowAddressChange: options?.allowAddressChange === true,
+        allowExistingRepo: options?.allowExistingRepo === true,
+      })
   );
   ipcMain.handle('studio:setup-publish', async (_e, options?: { includeAgentChanges?: boolean }) => {
     const personaId = personaManager.getActivePersonaId();
