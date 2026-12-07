@@ -420,6 +420,6 @@ You are responsible for:
 
 ### License
 
-Webring Studio is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). You may use, study, share and modify it. If you distribute it or a modified version, you must do so under the same license and make the source code available. See [LICENSE](LICENSE) for the full terms.
+Webring Studio is open-source software, licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`). See [LICENSE](LICENSE) and [NOTICE](NOTICE) for full terms and trademark notices.
 
 Your own content (profile, posts, photos and links) stays yours; the license covers the program, not what you write or upload with it.
