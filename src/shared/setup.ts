@@ -24,6 +24,11 @@ export interface SetupStatus {
   dismissed: boolean;
   deployMethod?: SetupDeployMethod;
   githubLogin?: string;
+  githubOwner?: string;
+  githubRepo?: string;
+  githubBranch?: string;
+  isSecondaryPersona?: boolean;
+  suggestedRepoName?: string;
   relayUrl?: string;
   relayHandle?: string;
   remoteHost?: string;

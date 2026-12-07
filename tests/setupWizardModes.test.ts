@@ -7,7 +7,7 @@ import type { KeyCipher } from '../electron/security/keyVault';
 import { StudioDatabase } from '../electron/db/database';
 import { StaticSiteGenerator } from '../electron/services/siteGenerator';
 import { SitePublisher } from '../electron/services/publisher';
-import { getSetupStatus, publishGitHubSite } from '../electron/services/setupService';
+import { configureGitHubSite, getSetupStatus, publishGitHubSite } from '../electron/services/setupService';
 import type { ActivePersonaContext } from '../electron/services/personaManager';
 
 function makeMockMachineCipher(machineSecret: string): KeyCipher {
@@ -151,6 +151,83 @@ describe('Multi-Mode Setup Wizard (Relay / GitHub Pages / Personal Web Host)', (
     expect(status.deployMethod).toBe('github');
     expect(status.steps.find((s) => s.id === 'github')?.title).toBe('Connect GitHub');
     expect(status.steps.find((s) => s.id === 'github')?.state).toBe('done');
+
+    ctx.db.close();
+  });
+
+  it('suggests a slugified repo name for secondary personas and supports custom owner/repo/branch + existing repo confirmation', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webring-setup-gh-'));
+    tempDirs.push(tmpDir);
+    const ctx = makeCtx(tmpDir);
+    ctx.persona.id = 'persona-pete';
+    ctx.persona.label = 'Pete the PM';
+    ctx.db.updateProfile(
+      {
+        displayName: 'Pete the PM',
+        publishSettings: {
+          deployMethod: 'github',
+          githubToken: 'ghp_test_token',
+        },
+      },
+      { allowPlaintext: true }
+    );
+
+    const status = await getSetupStatus(ctx, { checkGitHub: false });
+    expect(status.isSecondaryPersona).toBe(true);
+    expect(status.suggestedRepoName).toBe('pete-the-pm');
+
+    const calls: Array<{ owner: string; repo: string; isOrg?: boolean }> = [];
+    const fakeGithub = {
+      getGitHubUser: async () => ({ login: 'lnscorey', name: 'Corey' }),
+      createPagesRepo: async (_token: string, owner: string, repo: string, opts?: { isOrg?: boolean }) => {
+        calls.push({ owner, repo, isOrg: opts?.isOrg });
+        if (repo === 'existing-nonempty') {
+          return {
+            status: 'exists' as const,
+            owner,
+            repo,
+            defaultBranch: 'main',
+            canPush: true,
+            isEmpty: false,
+            publishedByStudio: false,
+          };
+        }
+        return {
+          status: 'created' as const,
+          owner,
+          repo,
+          defaultBranch: 'main',
+        };
+      },
+      getPagesBuildStatus: async () => ({ status: 'built' as const }),
+    };
+
+    // Custom org + repo + branch
+    const res = await configureGitHubSite(
+      ctx,
+      { owner: 'my-webring-org', repoName: 'pete-the-pm', branch: 'gh-pages' },
+      { github: fakeGithub }
+    );
+    expect(res.owner).toBe('my-webring-org');
+    expect(res.repo).toBe('pete-the-pm');
+    expect(res.branch).toBe('gh-pages');
+    expect(res.siteUrl).toBe('https://my-webring-org.github.io/pete-the-pm');
+    expect(calls[0]).toEqual({ owner: 'my-webring-org', repo: 'pete-the-pm', isOrg: true });
+
+    // Existing non-empty repo requires confirmation
+    await expect(
+      configureGitHubSite(ctx, { repoName: 'existing-nonempty' }, { github: fakeGithub })
+    ).rejects.toThrow(/won't overwrite/);
+
+    // Confirmed existing repo succeeds
+    const confirmed = await configureGitHubSite(
+      ctx,
+      { repoName: 'existing-nonempty', allowExistingRepo: true },
+      { github: fakeGithub }
+    );
+    expect(confirmed.owner).toBe('lnscorey');
+    expect(confirmed.repo).toBe('existing-nonempty');
+    expect(confirmed.branch).toBe('gh-pages');
 
     ctx.db.close();
   });

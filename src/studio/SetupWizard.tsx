@@ -54,7 +54,13 @@ export interface SetupApi {
     loginId: string
   ) => Promise<{ status: 'pending'; intervalSeconds: number } | { status: 'approved'; login: string } | { status: 'expired' | 'denied' | 'error'; message: string }>;
   githubConnectToken: (token: string) => Promise<{ login: string }>;
-  setupConfigureSite: (options?: { repoName?: string; allowAddressChange?: boolean }) => Promise<ConfigureSiteResult>;
+  setupConfigureSite: (options?: {
+    owner?: string;
+    repoName?: string;
+    branch?: string;
+    allowAddressChange?: boolean;
+    allowExistingRepo?: boolean;
+  }) => Promise<ConfigureSiteResult>;
   setupPublish: () => Promise<{ success: boolean; message: string }>;
   setupCheckLive: () => Promise<LiveSiteCheck>;
   setupDismiss: (dismissed: boolean) => Promise<unknown>;
@@ -248,9 +254,12 @@ export function SetupWizard(props: {
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Site
+  const [customOwner, setCustomOwner] = useState('');
   const [customRepo, setCustomRepo] = useState('');
-  const [showRepoName, setShowRepoName] = useState(false);
+  const [customBranch, setCustomBranch] = useState('');
+  const [repoInitialized, setRepoInitialized] = useState(false);
   const [needsAddressConfirm, setNeedsAddressConfirm] = useState(false);
+  const [needsExistingRepoConfirm, setNeedsExistingRepoConfirm] = useState(false);
   const [siteResult, setSiteResult] = useState<ConfigureSiteResult | null>(null);
 
   // Publish and live
@@ -376,24 +385,38 @@ export function SetupWizard(props: {
 
   // --- Site
   const githubLogin = status?.githubLogin || '';
-  const plannedRepo = customRepo.trim() || (githubLogin ? `${githubLogin}.github.io` : '');
-  const plannedUrl = githubLogin ? githubPagesSiteUrl(githubLogin, plannedRepo) : '';
+  useEffect(() => {
+    if (!status || repoInitialized) return;
+    if (status.githubOwner) setCustomOwner(status.githubOwner);
+    if (status.githubRepo) setCustomRepo(status.githubRepo);
+    else if (status.suggestedRepoName) setCustomRepo(status.suggestedRepoName);
+    if (status.githubBranch) setCustomBranch(status.githubBranch);
+    setRepoInitialized(true);
+  }, [status, repoInitialized]);
 
-  const createSite = (allowAddressChange = false) =>
+  const plannedOwner = customOwner.trim() || githubLogin;
+  const plannedRepo = customRepo.trim() || (plannedOwner ? `${plannedOwner}.github.io` : '');
+  const plannedUrl = plannedOwner && plannedRepo ? githubPagesSiteUrl(plannedOwner, plannedRepo) : '';
+
+  const createSite = (opts: { allowAddressChange?: boolean; allowExistingRepo?: boolean } = {}) =>
     run(async () => {
       try {
         const res = await api.setupConfigureSite({
+          owner: customOwner.trim() || undefined,
           repoName: customRepo.trim() || undefined,
-          allowAddressChange,
+          branch: customBranch.trim() || undefined,
+          allowAddressChange: opts.allowAddressChange === true,
+          allowExistingRepo: opts.allowExistingRepo === true,
         });
         setSiteResult(res);
         setNeedsAddressConfirm(false);
+        setNeedsExistingRepoConfirm(false);
         await refresh();
         props.onChanged();
       } catch (err) {
         const text = message(err);
         if (/changes its identity/.test(text)) setNeedsAddressConfirm(true);
-        if (/won't overwrite/.test(text)) setShowRepoName(true);
+        if (/won't overwrite/.test(text)) setNeedsExistingRepoConfirm(true);
         throw err;
       }
     });
@@ -1147,41 +1170,123 @@ export function SetupWizard(props: {
               ) : (
                 <>
                   <p className="text-sm text-slate-400">
-                    Studio will create a public repository called <strong>{plannedRepo}</strong> on your GitHub account.
-                    Your site's address will be:
+                    Choose the GitHub repository that will hold this persona&apos;s site (Studio will create it if it
+                    doesn&apos;t exist yet, or connect to an existing one).
+                    {status?.isSecondaryPersona
+                      ? ' Since this is an additional persona, a dedicated project repository is suggested so it does not collide with your root .github.io site.'
+                      : ''}
                   </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block text-xs text-slate-400">
+                      GitHub Owner / Organization
+                      <input
+                        className={`${fieldClass} mt-1 font-mono`}
+                        value={customOwner}
+                        onChange={(e) => {
+                          setCustomOwner(e.target.value);
+                          setNeedsExistingRepoConfirm(false);
+                        }}
+                        placeholder={githubLogin || 'username'}
+                      />
+                    </label>
+                    <label className="block text-xs text-slate-400">
+                      Repository Name
+                      <input
+                        className={`${fieldClass} mt-1 font-mono`}
+                        value={customRepo}
+                        onChange={(e) => {
+                          setCustomRepo(e.target.value);
+                          setNeedsExistingRepoConfirm(false);
+                        }}
+                        placeholder={status?.suggestedRepoName || `${plannedOwner || 'username'}.github.io`}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                    <div className="flex flex-wrap gap-2">
+                      {plannedOwner && (
+                        <button
+                          type="button"
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                          onClick={() => {
+                            setCustomRepo(`${plannedOwner}.github.io`);
+                            setNeedsExistingRepoConfirm(false);
+                          }}
+                        >
+                          Root site ({plannedOwner}.github.io)
+                        </button>
+                      )}
+                      {status?.suggestedRepoName && (
+                        <button
+                          type="button"
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                          onClick={() => {
+                            setCustomRepo(status.suggestedRepoName || '');
+                            setNeedsExistingRepoConfirm(false);
+                          }}
+                        >
+                          Persona repo ({status.suggestedRepoName})
+                        </button>
+                      )}
+                    </div>
+                    <label className="flex items-center gap-1.5">
+                      <span>Branch (optional):</span>
+                      <input
+                        className="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                        value={customBranch}
+                        onChange={(e) => setCustomBranch(e.target.value)}
+                        placeholder={plannedRepo.toLowerCase() === `${plannedOwner.toLowerCase()}.github.io` ? 'main' : 'gh-pages'}
+                      />
+                    </label>
+                  </div>
                   <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-1">
-                    <div className="text-lg font-mono text-white">{plannedUrl}</div>
-                    <div className="text-xs text-slate-500">
-                      Your identity: <code>{siteUrlToDidWeb(plannedUrl)}</code>
+                    <div className="text-xs text-slate-400">
+                      Repository: <code className="text-slate-200">{plannedOwner}/{plannedRepo}</code>
+                    </div>
+                    <div className="text-lg font-mono text-white break-all">{plannedUrl}</div>
+                    <div className="text-xs text-slate-500 break-all">
+                      Your identity: <code>{plannedUrl ? siteUrlToDidWeb(plannedUrl) : ''}</code>
                     </div>
                   </div>
                   <p className="text-xs text-slate-400">
-                    This address is how friends find you, and Studio signs everything you publish with it, so it's best
+                    This address is how friends find you, and Studio signs everything you publish with it, so it&apos;s best
                     not to change it later. You can add your own domain name afterwards.
                   </p>
-                  <button type="button" className="text-xs text-slate-400 hover:text-white underline" onClick={() => setShowRepoName((v) => !v)}>
-                    Use a different repository name
-                  </button>
-                  {showRepoName && (
-                    <label className="block text-xs text-slate-400">
-                      Repository name (your site will be at {githubPagesSiteUrl(githubLogin, customRepo.trim() || 'webring')})
-                      <input className={`${fieldClass} mt-1`} value={customRepo} onChange={(e) => setCustomRepo(e.target.value)} placeholder="webring" />
-                    </label>
-                  )}
                   {needsAddressConfirm ? (
                     <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-sm text-amber-100">
                       <p>
                         This persona already uses <strong>{props.profile.siteUrl}</strong>. Moving it changes your identity, and
                         friends will need to update their link to you.
                       </p>
-                      <button type="button" className={primaryButton} disabled={busy} onClick={() => createSite(true)}>
+                      <button
+                        type="button"
+                        className={primaryButton}
+                        disabled={busy}
+                        onClick={() => createSite({ allowAddressChange: true, allowExistingRepo: needsExistingRepoConfirm })}
+                      >
                         Yes, move my site to {plannedUrl}
                       </button>
                     </div>
+                  ) : needsExistingRepoConfirm ? (
+                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-sm text-amber-100">
+                      <p>
+                        <strong>{plannedOwner}/{plannedRepo}</strong> already exists and contains files.
+                        {plannedRepo.toLowerCase() !== `${plannedOwner.toLowerCase()}.github.io`
+                          ? ` Studio will publish to the "${customBranch.trim() || 'gh-pages'}" branch.`
+                          : ' Publishing will update the site files on its default branch.'}
+                      </p>
+                      <button
+                        type="button"
+                        className={primaryButton}
+                        disabled={busy}
+                        onClick={() => createSite({ allowAddressChange: needsAddressConfirm, allowExistingRepo: true })}
+                      >
+                        Yes, use existing {plannedOwner}/{plannedRepo}
+                      </button>
+                    </div>
                   ) : (
-                    <button type="button" className={primaryButton} disabled={busy} onClick={() => createSite(false)}>
-                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Create my site
+                    <button type="button" className={primaryButton} disabled={busy || !plannedOwner || !plannedRepo} onClick={() => createSite()}>
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />} Configure &amp; create site
                     </button>
                   )}
                 </>

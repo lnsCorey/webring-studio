@@ -951,8 +951,14 @@ export class SitePublisher {
    * published to). If the name is taken, reports whether it's usable: empty, or already holding a
    * site Studio published.
    */
-  public async createPagesRepo(token: string, owner: string, repo: string): Promise<GitHubRepoCreateResult> {
-    const createRes = await this.githubRequest(token, '/user/repos', 'POST', {
+  public async createPagesRepo(
+    token: string,
+    owner: string,
+    repo: string,
+    options: { isOrg?: boolean } = {}
+  ): Promise<GitHubRepoCreateResult> {
+    const createEndpoint = options.isOrg ? `/orgs/${encodeURIComponent(owner)}/repos` : '/user/repos';
+    const createRes = await this.githubRequest(token, createEndpoint, 'POST', {
       name: repo,
       description: 'My Webring Studio site',
       homepage: githubPagesSiteUrl(owner, repo),
@@ -971,14 +977,14 @@ export class SitePublisher {
         defaultBranch: body.default_branch || 'main',
       };
     }
-    if (createRes.status !== 422) {
+    if (createRes.status !== 422 && createRes.status !== 403 && createRes.status !== 404) {
       return {
         status: 'error',
         message: `GitHub couldn't create ${owner}/${repo} (HTTP ${createRes.status})${this.githubErrorDetail(createRes.body)}`,
       };
     }
-    // 422: the name is taken (or invalid); look at what's there
-    const repoRes = await this.githubRequest(token, `/repos/${owner}/${repo}`);
+    // Name is taken (or org creation isn't allowed for this token, but the repo may already exist)
+    const repoRes = await this.githubRequest(token, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
     if (repoRes.status !== 200) {
       return { status: 'error', message: `GitHub couldn't create ${owner}/${repo}${this.githubErrorDetail(createRes.body)}` };
     }
@@ -986,12 +992,23 @@ export class SitePublisher {
     const defaultBranch = info.default_branch || 'main';
     const contents = await this.githubRequest(
       token,
-      `/repos/${owner}/${repo}/contents/?ref=${encodeURIComponent(defaultBranch)}`
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/?ref=${encodeURIComponent(defaultBranch)}`
     );
     const names =
       contents.status === 200 && Array.isArray(contents.body)
         ? (contents.body as Array<{ name?: string }>).map((e) => String(e.name || ''))
         : [];
+    let publishedByStudio = names.includes('.nojekyll') && names.includes('api');
+    if (!publishedByStudio && defaultBranch !== 'gh-pages') {
+      const ghPagesContents = await this.githubRequest(
+        token,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/?ref=gh-pages`
+      );
+      if (ghPagesContents.status === 200 && Array.isArray(ghPagesContents.body)) {
+        const ghNames = (ghPagesContents.body as Array<{ name?: string }>).map((e) => String(e.name || ''));
+        publishedByStudio = ghNames.includes('.nojekyll') && ghNames.includes('api');
+      }
+    }
     return {
       status: 'exists',
       owner,
@@ -999,7 +1016,7 @@ export class SitePublisher {
       defaultBranch,
       canPush: info.permissions?.push !== false,
       isEmpty: contents.status === 404 || names.every((n) => STARTER_FILE.test(n)),
-      publishedByStudio: names.includes('.nojekyll') && names.includes('api'),
+      publishedByStudio,
     };
   }
 
