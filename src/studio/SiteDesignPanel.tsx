@@ -411,6 +411,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
         return (
           <div className="space-y-2">
             <select
+              aria-label="Album display style"
               className={selectClass}
               value={block.options.style}
               onChange={(e) => updateBlock(block.id, (b) => ({ ...b, options: { ...block.options, style: e.target.value as 'grid' | 'carousel' } }) as LayoutBlock, 200)}
@@ -491,7 +492,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
               placeholder={'Write in Markdown: **bold**, *italic*, [links](https://...), lists, and tables:\n| Year | Event |\n|---|---|\n| 2026 | Joined the ring |'}
               onChange={(markdown) => updateBlock(block.id, () => ({ ...block, options: { markdown } }), 900)}
             />
-            <p className="text-[10px] text-slate-500">Markdown, with headings, lists, links, quotes, code and tables. HTML isn't allowed.</p>
+            <p className="text-[10px] text-slate-400">Markdown, with headings, lists, links, quotes, code and tables. HTML isn't allowed.</p>
           </div>
         );
       case 'image':
@@ -499,6 +500,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
           <div className="space-y-2">
             {libraryImages.length > 0 && (
               <select
+                aria-label="Choose image from Media Library"
                 className={`${selectClass} w-full`}
                 value={libraryImages.some((i) => i.url === block.options.url) ? block.options.url : ''}
                 onChange={(e) => {
@@ -553,6 +555,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
       case 'featured':
         return (
           <select
+            aria-label="Choose featured post or album"
             className={`${selectClass} w-full`}
             value={block.options.canonicalUrl}
             onChange={(e) => updateBlock(block.id, () => ({ ...block, options: { canonicalUrl: e.target.value } }), 200)}
@@ -586,8 +589,8 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-bold text-sm">Site Design</h3>
-        {saving && <span className="text-[10px] text-slate-500">Saving…</span>}
+        <h2 className="font-bold text-sm">Site Design</h2>
+        {saving && <span className="text-[10px] text-slate-400">Saving…</span>}
       </div>
 
       <HorizontalTabs
@@ -612,7 +615,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
           ).map(([group, heading, note]) => (
             <div key={group}>
               <p className="text-xs font-semibold text-slate-300">{heading}</p>
-              <p className="text-[11px] text-slate-500 mb-1.5">{note}</p>
+              <p className="text-[11px] text-slate-400 mb-1.5">{note}</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 gap-2" role="radiogroup" aria-label={heading}>
                 {THEMES.filter((t) => t.group === group).map((t) => (
                   <button
@@ -717,7 +720,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-300">Page structure</p>
-              <span className="text-[10px] text-slate-500">Stacks on mobile</span>
+              <span className="text-[10px] text-slate-400">Stacks on mobile</span>
             </div>
             <div
               className={`grid grid-cols-2 gap-2 ${isClassicTheme ? '' : 'opacity-50 pointer-events-none select-none'}`}
@@ -791,14 +794,14 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                   className={`rounded-xl border ${dragIndex === index ? 'border-indigo-400' : 'border-slate-800'} bg-slate-950`}
                 >
                   <div className="flex items-center gap-1.5 px-2 py-1.5">
-                    <GripVertical className="w-4 h-4 text-slate-500 cursor-grab shrink-0" aria-hidden />
+                    <GripVertical className="w-4 h-4 text-slate-400 cursor-grab shrink-0" aria-hidden />
                     <button
                       type="button"
                       onClick={() => setExpanded(expanded === block.id ? null : block.id)}
-                      className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-500 line-through'}`}
+                      className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-400 line-through'}`}
                     >
                       {block.title || BLOCK_LABELS[block.type]}
-                      {block.title && <span className="text-slate-500 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
+                      {block.title && <span className="text-slate-400 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
                     </button>
                     <button type="button" title="Move up" disabled={index === 0} onClick={() => move(index, index - 1)} className="p-1 rounded hover:bg-slate-800 disabled:opacity-30">
                       <ArrowUp className="w-3.5 h-3.5" />
@@ -812,7 +815,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                       onClick={() => updateBlock(block.id, (b) => ({ ...b, visible: !b.visible }), 100)}
                       className="p-1 rounded hover:bg-slate-800"
                     >
-                      {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                      {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
                     </button>
                     <button
                       type="button"
@@ -875,7 +878,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                       </span>
                     </div>
                     {regionBlocks.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 text-center py-3 px-2 border border-dashed border-slate-800 rounded-lg">
+                      <p className="text-[11px] text-slate-400 text-center py-3 px-2 border border-dashed border-slate-800 rounded-lg">
                         Drop a block here, or use the move button on any block. Empty columns collapse automatically.
                       </p>
                     ) : (
@@ -907,14 +910,14 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                             className={`rounded-xl border ${dragBlockId === block.id ? 'border-indigo-400' : 'border-slate-800'} bg-slate-950`}
                           >
                             <div className="flex items-center gap-1 px-2 py-1.5">
-                              <GripVertical className="w-4 h-4 text-slate-500 cursor-grab shrink-0" aria-hidden />
+                              <GripVertical className="w-4 h-4 text-slate-400 cursor-grab shrink-0" aria-hidden />
                               <button
                                 type="button"
                                 onClick={() => setExpanded(expanded === block.id ? null : block.id)}
-                                className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-500 line-through'}`}
+                                className={`flex-1 text-left text-xs font-medium truncate ${block.visible ? '' : 'text-slate-400 line-through'}`}
                               >
                                 {block.title || BLOCK_LABELS[block.type]}
-                                {block.title && <span className="text-slate-500 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
+                                {block.title && <span className="text-slate-400 font-normal"> · {BLOCK_LABELS[block.type]}</span>}
                               </button>
                               <button
                                 type="button"
@@ -949,7 +952,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                                 onClick={() => updateBlock(block.id, (b) => ({ ...b, visible: !b.visible }), 100)}
                                 className="p-1 rounded hover:bg-slate-800"
                               >
-                                {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                                {block.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
                               </button>
                               <button
                                 type="button"
@@ -989,6 +992,7 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Plus className="w-3.5 h-3.5 text-slate-400" />
               <select
+                aria-label="Add a layout block"
                 className={selectClass}
                 value=""
                 onChange={(e) => {

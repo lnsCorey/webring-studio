@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Modal } from './Modal';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -182,19 +183,24 @@ export const DeletePersonaModal: React.FC<DeletePersonaModalProps> = ({
   const hasAnyFailure = Boolean(results && results.some((r) => !r.ok));
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+    <Modal
+      open
+      onClose={() => { if (!running) onClose(); }}
+      labelledBy="delete-persona-modal-title"
+      backdropClassName="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      dialogClassName="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+    >
         <div className="p-5 border-b border-slate-800 flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
               <AlertTriangle className="w-5 h-5 text-rose-400" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white">
+              <h2 id="delete-persona-modal-title" className="text-base font-bold text-white">
                 {isPrimary
                   ? `Take Hosted Site Offline — "${label}"`
                   : `Delete Persona & Hosted Content — "${label}"`}
-              </h3>
+              </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isPrimary
                   ? 'Your primary local persona stays in Studio, while selected remote hosts and Hub listings are cleaned up or voided.'
@@ -204,6 +210,7 @@ export const DeletePersonaModal: React.FC<DeletePersonaModalProps> = ({
           </div>
           <button
             type="button"
+            aria-label="Close"
             onClick={onClose}
             disabled={running}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-50"
@@ -463,7 +470,7 @@ export const DeletePersonaModal: React.FC<DeletePersonaModalProps> = ({
                             {plan.localFolder.path}
                           </div>
                           {!plan.localFolder.hasMarker && (
-                            <div className="text-[11px] text-slate-500 mt-0.5">
+                            <div className="text-[11px] text-slate-400 mt-0.5">
                               Folder does not contain a Studio export marker — will not be modified.
                             </div>
                           )}
@@ -568,7 +575,6 @@ export const DeletePersonaModal: React.FC<DeletePersonaModalProps> = ({
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

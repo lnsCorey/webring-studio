@@ -218,7 +218,7 @@ export function FriendEditor(props: {
         <button
           type="submit"
           disabled={saving}
-          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-xs flex items-center gap-1.5"
+          className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-xs flex items-center gap-1.5"
         >
           <CheckCircle2 className="w-3.5 h-3.5" />
           {saving ? 'Saving…' : 'Save Changes'}

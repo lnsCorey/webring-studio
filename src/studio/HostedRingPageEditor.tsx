@@ -135,11 +135,21 @@ export function HostedRingPageEditor(props: {
         </div>
       </div>
       {previewHtml !== null && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setPreviewHtml(null)}>
-          <div className="w-full max-w-4xl h-[85vh] bg-slate-900 rounded-2xl overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setPreviewHtml(null)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setPreviewHtml(null); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview: ${props.ring.name} ring page`}
+            className="w-full max-w-4xl h-[85vh] bg-slate-900 rounded-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800 text-xs">
               <span className="font-semibold">Preview: {props.ring.name} ring page</span>
-              <button type="button" onClick={() => setPreviewHtml(null)} className="p-1 rounded hover:bg-slate-800" title="Close">
+              <button type="button" onClick={() => setPreviewHtml(null)} className="p-1 rounded hover:bg-slate-800" aria-label="Close preview" title="Close">
                 <X className="w-4 h-4" />
               </button>
             </div>

@@ -147,7 +147,7 @@ function HowItWorksDiagram() {
           You own your memory — and can share it selectively with AI agents over local MCP.
         </p>
       </div>
-      <div className="flex sm:flex-col items-center justify-center gap-1 text-slate-500">
+      <div className="flex sm:flex-col items-center justify-center gap-1 text-slate-400">
         <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-semibold">Publish →</span>
         <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 font-semibold">← Sync</span>
       </div>
@@ -1088,7 +1088,7 @@ export function SetupWizard(props: {
                       Cancel
                     </button>
                   </div>
-                  <p className="text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <p className="text-xs text-slate-400 flex items-center justify-center gap-2">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" /> Waiting for you to approve it on GitHub…
                   </p>
                 </div>
@@ -1244,7 +1244,7 @@ export function SetupWizard(props: {
                       Repository: <code className="text-slate-200">{plannedOwner}/{plannedRepo}</code>
                     </div>
                     <div className="text-lg font-mono text-white break-all">{plannedUrl}</div>
-                    <div className="text-xs text-slate-500 break-all">
+                    <div className="text-xs text-slate-400 break-all">
                       Your identity: <code>{plannedUrl ? siteUrlToDidWeb(plannedUrl) : ''}</code>
                     </div>
                   </div>
@@ -1440,7 +1440,7 @@ export function SetupWizard(props: {
                       <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 font-mono text-[11px] text-emerald-200">
                         {onboardingPhrase.split(/\s+/).map((word, idx) => (
                           <div key={idx} className="px-2 py-1 rounded bg-slate-950 border border-slate-800">
-                            <span className="text-slate-500 mr-1">{idx + 1}.</span>
+                            <span className="text-slate-400 mr-1">{idx + 1}.</span>
                             {word}
                           </div>
                         ))}

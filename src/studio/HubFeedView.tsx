@@ -382,7 +382,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
           </div>
 
           <div className="relative flex-1 min-w-[12rem]">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
@@ -459,7 +459,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
         </div>
       ) : filteredEntries.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-2">
-          <Radio className="w-8 h-8 text-slate-500 mx-auto" />
+          <Radio className="w-8 h-8 text-slate-400 mx-auto" />
           <p className="text-sm font-semibold text-slate-300">No verified Hub posts yet</p>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
             Once listed members publish posts and ping {activeHub?.title}, their signed items appear here.
@@ -528,7 +528,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
                             {entry.authorSiteUrl}
                           </button>
                           <span>·</span>
-                          <span className="font-sans text-slate-500" title={formatFullLocalTime(entry.publishedAt)}>
+                          <span className="font-sans text-slate-400" title={formatFullLocalTime(entry.publishedAt)}>
                             {formatRelativeTime(entry.publishedAt)}
                           </span>
                         </div>
@@ -683,7 +683,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
                               prev.filter((e) => normalizeSiteUrl(e.authorSiteUrl) !== normalizeSiteUrl(entry.authorSiteUrl))
                             );
                           }}
-                          className="text-slate-500 hover:text-amber-300"
+                          className="text-slate-400 hover:text-amber-300"
                         >
                           Mute
                         </button>
@@ -695,7 +695,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
                               prev.filter((e) => normalizeSiteUrl(e.authorSiteUrl) !== normalizeSiteUrl(entry.authorSiteUrl))
                             );
                           }}
-                          className="text-slate-500 hover:text-rose-300"
+                          className="text-slate-400 hover:text-rose-300"
                         >
                           Block
                         </button>
@@ -745,7 +745,7 @@ export const HubFeedView: React.FC<HubFeedViewProps> = ({
                         <button
                           type="submit"
                           disabled={!replyText.trim() || busyActionKey === `reply:${entry.itemUri}`}
-                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold"
+                          className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                         >
                           Save Signed Reply
                         </button>

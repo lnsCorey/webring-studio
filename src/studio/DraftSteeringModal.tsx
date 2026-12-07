@@ -243,8 +243,9 @@ export const DraftSteeringModal: React.FC<DraftSteeringModalProps> = ({
                   </span>
                   <button
                     type="button"
+                    aria-label="Close critique callout"
                     onClick={() => setPopoverOpen(false)}
-                    className="text-slate-500 hover:text-slate-200"
+                    className="text-slate-400 hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -382,7 +383,7 @@ export const DraftSteeringModal: React.FC<DraftSteeringModalProps> = ({
                     await onRelease();
                     onClose();
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   Release for Publishing

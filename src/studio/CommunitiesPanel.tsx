@@ -360,7 +360,7 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
                 type="button"
                 disabled={!sitePublished || joining}
                 onClick={() => void handleJoinSubmit()}
-                className="ml-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                className="ml-auto px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
               >
                 {joining && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {lookupInfo.joinPolicy === 'open' ? 'Join Community' : 'Request to Join'}
@@ -790,10 +790,18 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
 
       {/* Member / Sister Communities Directory Modal */}
       {memberListModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onKeyDown={(e) => { if (e.key === 'Escape') setMemberListModal(null); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-list-modal-title"
+            className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden"
+          >
             <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="font-bold text-base text-white">
+              <h3 id="member-list-modal-title" className="font-bold text-base text-white">
                 {memberListModal.title} —{' '}
                 {memberListModal.type === 'hub' ? 'Sister Communities' : `Members (${memberListModal.total})`}
               </h3>
@@ -808,6 +816,7 @@ export const CommunitiesPanel: React.FC<CommunitiesPanelProps> = ({
             <div className="p-4 border-b border-slate-800 flex gap-2">
               <input
                 type="search"
+                aria-label="Search members by name, handle, or interest"
                 value={memberListModal.query}
                 onChange={(e) => setMemberListModal({ ...memberListModal, query: e.target.value })}
                 placeholder="Search by name, handle, or interest…"

@@ -528,8 +528,9 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
               Export Portable Vault
             </h4>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Vault Passphrase (min 10 chars)</label>
+              <label htmlFor="vault-export-pass" className="block text-[11px] text-slate-400 mb-1">Vault Passphrase (min 10 chars)</label>
               <input
+                id="vault-export-pass"
                 type="password"
                 required
                 minLength={10}
@@ -540,8 +541,9 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Confirm Passphrase</label>
+              <label htmlFor="vault-export-pass-confirm" className="block text-[11px] text-slate-400 mb-1">Confirm Passphrase</label>
               <input
+                id="vault-export-pass-confirm"
                 type="password"
                 required
                 minLength={10}
@@ -563,7 +565,7 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
             <button
               type="submit"
               disabled={busy !== null}
-              className="w-full px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="w-full px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               {busy === 'export-vault' ? 'Encrypting & Exporting…' : 'Export .webring-vault'}
@@ -590,17 +592,17 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
             {importMeta && (
               <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-[11px] space-y-1 text-slate-300">
                 <div>
-                  <span className="text-slate-500">Persona:</span>{' '}
+                  <span className="text-slate-400">Persona:</span>{' '}
                   <strong className="text-white">{importMeta.displayName || importMeta.personaLabel}</strong>
                 </div>
                 {importMeta.did && (
                   <div className="truncate">
-                    <span className="text-slate-500">DID:</span>{' '}
+                    <span className="text-slate-400">DID:</span>{' '}
                     <code className="text-indigo-300">{importMeta.did}</code>
                   </div>
                 )}
                 <div className="truncate">
-                  <span className="text-slate-500">Key:</span>{' '}
+                  <span className="text-slate-400">Key:</span>{' '}
                   <code className="text-emerald-300">{importMeta.publicKeyFingerprint.slice(0, 24)}…</code>
                 </div>
               </div>
@@ -609,8 +611,9 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
             {importPath && (
               <>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Vault Passphrase</label>
+                  <label htmlFor="vault-import-pass" className="block text-[11px] text-slate-400 mb-1">Vault Passphrase</label>
                   <input
+                    id="vault-import-pass"
                     type="password"
                     required
                     value={importPass}
@@ -658,8 +661,9 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
               current key so friends and Hubs automatically advance their TOFU pin on your next publish.
             </p>
             <div className="flex items-center gap-2 text-xs">
-              <label className="text-slate-400">Phrase length:</label>
+              <label htmlFor="seed-phrase-length" className="text-slate-400">Phrase length:</label>
               <select
+                id="seed-phrase-length"
                 value={wordCount}
                 onChange={(e) => setWordCount(Number(e.target.value) === 24 ? 24 : 12)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
@@ -922,14 +926,14 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
                     onChange={(e) => setGuardianThreshold(Math.max(1, Number(e.target.value) || 1))}
                     className="w-16 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white text-center"
                   />
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-[11px] text-slate-400">
                     ({selectedGuardians.length} guardian{selectedGuardians.length === 1 ? '' : 's'} selected)
                   </span>
                 </div>
                 <button
                   type="submit"
                   disabled={busy !== null || selectedGuardians.length === 0}
-                  className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   {busy === 'recovery-save-policy' ? 'Signing Policy…' : 'Sign & Save Guardian Policy'}
@@ -1049,7 +1053,7 @@ export const IdentityRecoveryTab: React.FC<IdentityRecoveryTabProps> = ({
                   type="button"
                   disabled={busy !== null || !oldPolicyJson.trim() || collectedCoSigs.length === 0}
                   onClick={handleApplyRecoveryCertificate}
-                  className="w-full px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs disabled:opacity-50"
+                  className="w-full px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs disabled:opacity-50"
                 >
                   {busy === 'recovery-apply-cert'
                     ? 'Verifying & Applying…'

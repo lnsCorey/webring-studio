@@ -190,10 +190,11 @@ export const AdvancedSettingsView: React.FC<AdvancedSettingsViewProps> = ({
         {/* Destination & Delay controls */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-slate-950 border border-slate-800">
           <div>
-            <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">
+            <label htmlFor="adv-publish-destination" className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">
               Publish Destination
             </label>
             <select
+              id="adv-publish-destination"
               value={destination}
               onChange={(e) => onUpdateDestination(e.target.value as 'local' | 'github' | 'remote' | 'relay')}
               className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
@@ -205,10 +206,11 @@ export const AdvancedSettingsView: React.FC<AdvancedSettingsViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">
+            <label htmlFor="adv-wait-before-publish" className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">
               Wait Before Publishing
             </label>
             <select
+              id="adv-wait-before-publish"
               value={autoPublish.delaySeconds}
               onChange={(e) =>
                 onUpdateAutoPublish({

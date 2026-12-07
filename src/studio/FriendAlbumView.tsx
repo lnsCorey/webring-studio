@@ -171,6 +171,9 @@ export function FriendAlbumView(props: {
       {enlarged && (
         <div
           ref={viewerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enlarged photo viewer"
           className={`fixed inset-0 z-50 flex items-center justify-center ${fullscreen ? 'bg-black p-3' : 'bg-black/80 p-4'}`}
           onClick={closeEnlarged}
         >

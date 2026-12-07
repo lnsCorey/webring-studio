@@ -52,7 +52,7 @@ export function FriendSyncNoticesPanel(props: {
           <ShieldAlert className="w-4 h-4 text-amber-300" />
           Older copies refused ({props.notices.length})
         </h3>
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[11px] text-slate-400">
           Studio only moves forward: an older copy can't remove or change posts it already verified.
         </p>
       </div>
@@ -66,7 +66,7 @@ export function FriendSyncNoticesPanel(props: {
                 {formatDate(n.servedUpdatedAt)}). Studio kept the newer copy from {formatDate(n.lastVerifiedUpdatedAt)} to
                 protect their posts.
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-400">
                 This is usually a cache or an unfinished upload on their side. If it keeps happening, let them know.
               </p>
               <div className="flex flex-wrap items-center gap-2">

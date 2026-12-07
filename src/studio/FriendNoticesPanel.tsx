@@ -90,7 +90,7 @@ export function FriendNoticesPanel(props: {
           <UserPlus className="w-4 h-4 text-amber-300" />
           Added you{props.notices.length ? ` (${props.notices.length})` : ''}
         </h3>
-        <p className="text-[11px] text-slate-500">
+        <p className="text-[11px] text-slate-400">
           From signed links people sent you, and friends lists of people in your rings. Private to you.
         </p>
       </div>
@@ -111,7 +111,7 @@ export function FriendNoticesPanel(props: {
                   <p className="text-xs text-indigo-400 font-mono truncate" title={n.siteUrl}>
                     {n.siteUrl}
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[11px] text-slate-400 mt-0.5">
                     {n.source === 'link' ? 'Sent you a signed link' : `Lists you as a friend · in ${n.ringName || 'a shared ring'}`}
                     {' · '}
                     {new Date(n.lastSeenAt).toLocaleDateString()}
@@ -139,7 +139,7 @@ export function FriendNoticesPanel(props: {
                   type="button"
                   disabled={busy}
                   onClick={() => run(() => props.onBlock(n))}
-                  className="ml-auto text-slate-500 hover:text-rose-400 p-1"
+                  className="ml-auto text-slate-400 hover:text-rose-400 p-1"
                   title={`Block ${n.siteUrl}`}
                   aria-label={`Block ${n.displayName || n.siteUrl}`}
                 >
@@ -255,7 +255,7 @@ export function FriendNoticesPanel(props: {
                     clear();
                   })
                 }
-                className="ml-auto text-slate-500 hover:text-rose-400 text-xs flex items-center gap-1"
+                className="ml-auto text-slate-400 hover:text-rose-400 text-xs flex items-center gap-1"
               >
                 <Ban className="w-3.5 h-3.5" /> Block
               </button>

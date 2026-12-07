@@ -63,7 +63,7 @@ export function SavedPostsView(props: {
         placeholder={`Search ${props.saved.length} saved post${props.saved.length === 1 ? '' : 's'}…`}
         className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm focus:border-indigo-500 focus:outline-none"
       />
-      {shown.length === 0 && <p className="text-sm text-slate-500 text-center py-6">No saved posts match "{filter}".</p>}
+      {shown.length === 0 && <p className="text-sm text-slate-400 text-center py-6">No saved posts match "{filter}".</p>}
       {shown.map((saved) => (
         <SavedCard
           key={saved.id}
@@ -97,10 +97,10 @@ function SavedCard(props: {
         <div className="min-w-0">
           <p className="text-sm">
             <span className="font-bold">{saved.friendName}</span>
-            <span className="text-slate-500"> · {new Date(saved.createdAt).toLocaleDateString()}</span>
+            <span className="text-slate-400"> · {new Date(saved.createdAt).toLocaleDateString()}</span>
             {saved.verifiedSignature && <span className="ml-2 text-[10px] text-emerald-400">✓ verified when saved</span>}
           </p>
-          <p className="text-[11px] text-slate-500">Saved {new Date(saved.savedAt).toLocaleDateString()}</p>
+          <p className="text-[11px] text-slate-400">Saved {new Date(saved.savedAt).toLocaleDateString()}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -115,7 +115,7 @@ function SavedCard(props: {
           <button
             type="button"
             onClick={() => props.onRemove(saved)}
-            className="text-slate-500 hover:text-rose-400"
+            className="text-slate-400 hover:text-rose-400"
             title="Remove from Saved"
             aria-label={`Remove ${saved.title} from Saved`}
           >

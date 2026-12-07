@@ -271,7 +271,7 @@ export function WebringHubListingsPanel(props: {
             depends on a hub.
           </p>
         </div>
-        <span className="text-[11px] text-slate-500">Stored locally per persona · never exported</span>
+        <span className="text-[11px] text-slate-400">Stored locally per persona · never exported</span>
       </div>
 
       <form
@@ -306,7 +306,7 @@ export function WebringHubListingsPanel(props: {
       {error && <p className="text-xs text-rose-300">{error}</p>}
 
       {webringHubs.length === 0 ? (
-        <p className="text-xs text-slate-500">No Webring Hubs yet.</p>
+        <p className="text-xs text-slate-400">No Webring Hubs yet.</p>
       ) : (
         <ul className="space-y-2">
           {webringHubs.map((d) => {
@@ -321,7 +321,7 @@ export function WebringHubListingsPanel(props: {
                         {state.label}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono truncate">{d.url}</div>
+                    <div className="text-[11px] text-slate-400 font-mono truncate">{d.url}</div>
                     {d.extensions && d.extensions.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1">
                         {d.extensions.map((ext) => {
@@ -331,7 +331,7 @@ export function WebringHubListingsPanel(props: {
                             <span
                               key={ext.id}
                               className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                usable ? 'bg-indigo-500/15 text-indigo-300' : 'bg-slate-800 text-slate-500'
+                                usable ? 'bg-indigo-500/15 text-indigo-300' : 'bg-slate-800 text-slate-400'
                               }`}
                               title={
                                 usable
@@ -348,7 +348,7 @@ export function WebringHubListingsPanel(props: {
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <label
-                      className={`flex items-center gap-1.5 text-xs ${hasPublished ? 'text-slate-200' : 'text-slate-500'}`}
+                      className={`flex items-center gap-1.5 text-xs ${hasPublished ? 'text-slate-200' : 'text-slate-400'}`}
                       title={hasPublished ? '' : 'Publish your site first'}
                     >
                       <input
@@ -427,7 +427,7 @@ export function WebringHubListingsPanel(props: {
                     </button>
                   </div>
                 </div>
-                <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-4 gap-y-1">
                   {d.lastListedAt && <span>Listed {formatTime(d.lastListedAt)}</span>}
                   {d.lastPingAt && (
                     <span className="flex items-center gap-1.5">
@@ -653,7 +653,7 @@ export function WebringHubSearchPanel(props: {
       </div>
 
       {webringHubs.length === 0 ? (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-400">
           You haven't added a Webring Hub yet.{' '}
           <button type="button" onClick={onManage} className="text-indigo-300 hover:underline">
             Add one in the Publish tab
@@ -718,7 +718,7 @@ export function WebringHubSearchPanel(props: {
 
       {results && shown && (
         <div className="space-y-2">
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-slate-400">
             {selectedRing
               ? `${shown.length === 0 ? 'No' : shown.length} member${shown.length === 1 ? '' : 's'} of ${selectedRing.name} ` +
                 `among ${scanned === total ? `all ${total}` : `the first ${scanned} of ${total}`} matching profiles.` +
@@ -739,7 +739,7 @@ export function WebringHubSearchPanel(props: {
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="font-semibold text-sm text-slate-200 truncate">{r.displayName}</div>
-                  <div className="text-[11px] text-slate-500 font-mono truncate flex items-center gap-1">
+                  <div className="text-[11px] text-slate-400 font-mono truncate flex items-center gap-1">
                     <Globe className="w-3 h-3 flex-shrink-0" /> {r.siteUrl}
                   </div>
                   {ringsOf(r.siteUrl).length > 0 && (
@@ -767,7 +767,7 @@ export function WebringHubSearchPanel(props: {
                   )}
                   <div className="pt-1">
                     {r.relation === 'self' ? (
-                      <span className="text-[11px] text-slate-500">This is you</span>
+                      <span className="text-[11px] text-slate-400">This is you</span>
                     ) : r.relation === 'friend' ? (
                       <span className="text-[11px] text-emerald-300">Already a friend</span>
                     ) : (
@@ -777,7 +777,7 @@ export function WebringHubSearchPanel(props: {
                         className="text-[11px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1"
                       >
                         <UserPlus className="w-3 h-3" /> Use in Add Friend
-                        {r.relation === 'muted' && <span className="text-slate-500">(muted)</span>}
+                        {r.relation === 'muted' && <span className="text-slate-400">(muted)</span>}
                       </button>
                     )}
                   </div>
@@ -870,7 +870,7 @@ export function KeyWitnessCheck(props: {
             <button
               type="button"
               onClick={() => setCheck(null)}
-              className="text-slate-500 hover:text-slate-300"
+              className="text-slate-400 hover:text-slate-300"
               aria-label="Close"
             >
               <X className="w-3 h-3" />
@@ -898,7 +898,7 @@ export function KeyWitnessCheck(props: {
               })}
             </ul>
           )}
-          <p className="text-slate-500">
+          <p className="text-slate-400">
             A Webring Hub is one more observer, not an authority. Decide for yourself, and confirm with your
             friend another way before trusting a new key.
           </p>
@@ -971,15 +971,15 @@ export function HubAuthApprovalModal(props: {
 
         <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1.5 text-xs">
           <div>
-            <span className="text-slate-500">Hub: </span>
+            <span className="text-slate-400">Hub: </span>
             <span className="font-mono text-indigo-300 break-all">{request.hubUrl}</span>
           </div>
           <div>
-            <span className="text-slate-500">Persona: </span>
+            <span className="text-slate-400">Persona: </span>
             <span className="font-semibold text-slate-100">{personaName}</span>
           </div>
           <div>
-            <span className="text-slate-500">DID: </span>
+            <span className="text-slate-400">DID: </span>
             <span className="font-mono text-slate-300 break-all">{personaDid}</span>
           </div>
         </div>

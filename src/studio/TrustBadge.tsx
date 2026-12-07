@@ -105,7 +105,7 @@ export const TrustBadge: React.FC<{
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="text-slate-500 hover:text-slate-200 p-0.5 rounded"
+              className="text-slate-400 hover:text-slate-200 p-0.5 rounded"
               aria-label="Close trust details"
             >
               <X className="w-3.5 h-3.5" />

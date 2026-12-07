@@ -293,7 +293,7 @@ export function PostExtrasFields(props: {
               className={fieldClass}
             />
           </div>
-          <p className="md:col-span-2 text-[11px] text-slate-500">
+          <p className="md:col-span-2 text-[11px] text-slate-400">
             Use the title for the event name. Webring Hubs you belong to list it on their Events page, where members can RSVP.
           </p>
         </div>
@@ -317,7 +317,7 @@ export function PostExtrasFields(props: {
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-slate-400">
             {draft.kind === 'ask' ? 'Say what you need help with.' : 'Say what you can share or help with.'} Add tags (for
             example <em>woodworking, css</em>): Webring Hubs match them with members' interests. Mark it closed when it's sorted.
           </p>
@@ -403,7 +403,7 @@ export function PostExtrasFields(props: {
               />
             </div>
           )}
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-slate-400">
             Signed by your own site key and published in your feed. Deleting the post revokes the vouch on any hub that collected it.
           </p>
         </div>

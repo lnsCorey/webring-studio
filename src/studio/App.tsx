@@ -34,6 +34,7 @@ import {
 import { SiteDesignPanel } from './SiteDesignPanel';
 import { ItemEdit, ItemEditor } from './ItemEditor';
 import { HorizontalTabs } from './HorizontalTabs';
+import { Modal } from './Modal';
 import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
 import { AdvancedSettingsView, AutoPublishTriggersView } from './AdvancedSettingsView';
 import {
@@ -3135,6 +3136,7 @@ export const App: React.FC = () => {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="Schedule frequency"
           value={kindValue}
           onChange={(e) => {
             const value = e.target.value;
@@ -3157,6 +3159,7 @@ export const App: React.FC = () => {
         </select>
         {preset.kind === 'weekly' && (
           <select
+            aria-label="Schedule day of week"
             value={preset.weekday}
             onChange={(e) => onChange({ ...preset, weekday: Number(e.target.value) })}
             className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs"
@@ -3171,6 +3174,7 @@ export const App: React.FC = () => {
         {preset.kind !== 'interval' && (
           <input
             type="time"
+            aria-label="Schedule time of day"
             value={preset.time}
             onChange={(e) => e.target.value && onChange({ ...preset, time: e.target.value })}
             className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs"
@@ -3876,6 +3880,7 @@ export const App: React.FC = () => {
     <button
       key={item.id}
       type="button"
+      aria-current={activeTab === item.id ? 'page' : undefined}
       onClick={() => setActiveTab(item.id)}
       className={`w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-[13px] font-medium transition ${
         activeTab === item.id
@@ -3890,6 +3895,7 @@ export const App: React.FC = () => {
       <span className="flex items-center gap-1.5 shrink-0 ml-1">
         {item.alert && (
           <span
+            role="img"
             className="w-2 h-2 rounded-full bg-amber-400"
             title={item.alert}
             aria-label={item.alert}
@@ -3932,6 +3938,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen flex bg-slate-950 text-slate-100 overflow-hidden">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:text-xs focus:font-semibold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Left Sidebar Navigation */}
       <aside className="w-64 h-full bg-slate-900/90 border-r border-slate-800 flex flex-col shrink-0 overflow-hidden">
         {/* Compact Brand Header */}
@@ -4019,13 +4031,14 @@ export const App: React.FC = () => {
                     </select>
                   ) : null}
 
-                  <div
+                  <button
+                    type="button"
                     onClick={() => {
                       setPersonaModalTab('personas');
                       setShowPersonaModal(true);
                     }}
                     style={activeWs?.color ? { borderColor: `${activeWs.color}55` } : undefined}
-                    className="p-1.5 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition flex items-center gap-2"
+                    className="w-full text-left p-1.5 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-indigo-500/40 cursor-pointer transition flex items-center gap-2"
                     title="Click to switch or create another compartmentalized persona"
                   >
                     <img
@@ -4048,7 +4061,7 @@ export const App: React.FC = () => {
                       </div>
                       <p className="text-[10px] text-slate-400 font-mono truncate">{bundle.profile.did}</p>
                     </div>
-                  </div>
+                  </button>
                 </>
               )}
             </div>
@@ -4155,7 +4168,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleExportLocalSite}
-                    className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow transition"
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow transition"
                   >
                     <FolderOutput className="w-3.5 h-3.5 shrink-0" />
                     Quick Export Static Site
@@ -4195,7 +4208,7 @@ export const App: React.FC = () => {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Status Bar */}
         <header className="h-14 border-b border-slate-800 bg-slate-900/50 px-6 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 text-xs text-slate-400">
@@ -4241,7 +4254,7 @@ export const App: React.FC = () => {
               </button>
             ) : (
               statusMessage && (
-                <div className="px-3 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-1.5">
+                <div role="status" aria-live="polite" className="px-3 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                   <span className="truncate max-w-md">{statusMessage}</span>
                 </div>
@@ -4375,10 +4388,11 @@ export const App: React.FC = () => {
               >
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    <label htmlFor="profile-site-url" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                       Hosted Website URL (Canonical Root)
                     </label>
                     <input
+                      id="profile-site-url"
                       type="text"
                       value={siteUrl}
                       onChange={(e) => setSiteUrl(e.target.value)}
@@ -4391,10 +4405,11 @@ export const App: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    <label htmlFor="profile-display-name" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                       Display Name
                     </label>
                     <input
+                      id="profile-display-name"
                       type="text"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
@@ -4403,10 +4418,11 @@ export const App: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    <label htmlFor="profile-tagline" className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                       Tagline / Headline
                     </label>
                     <input
+                      id="profile-tagline"
                       type="text"
                       value={tagline}
                       onChange={(e) => setTagline(e.target.value)}
@@ -4514,14 +4530,14 @@ export const App: React.FC = () => {
                       + Add Link
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-400">
                     Use a URL starting with <code>./</code> (e.g. <code>./api/manifest.json</code>)
                     to point at a file inside your own exported site — not a leading{' '}
                     <code>/</code>, which breaks once your site is hosted in a subfolder (like a
                     GitHub Pages project site at <code>username.github.io/repo-name/</code>).
                   </p>
                   {customLinks.length === 0 && (
-                    <p className="text-xs text-slate-500 italic">No custom links yet.</p>
+                    <p className="text-xs text-slate-400 italic">No custom links yet.</p>
                   )}
                   {customLinks.map((link, idx) => (
                     <div key={idx} className="flex gap-2 items-center">
@@ -4583,7 +4599,7 @@ export const App: React.FC = () => {
                         <pre className="mt-1.5 text-xs font-mono bg-slate-950 border border-slate-800 rounded-lg p-3 text-slate-200 whitespace-pre">
                           {formatFingerprint(ownKeyFingerprint)}
                         </pre>
-                        <p className="mt-1 text-[11px] text-slate-500">
+                        <p className="mt-1 text-[11px] text-slate-400">
                           If a friend's Studio says your key changed, read them the first and last 8 characters so they
                           can check it before trusting the new key.
                         </p>
@@ -5111,10 +5127,11 @@ export const App: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">
+                      <label htmlFor="friend-connection-visibility" className="block text-xs text-slate-400 mb-1">
                         Connection Visibility
                       </label>
                       <select
+                        id="friend-connection-visibility"
                         value={friendVisibility}
                         onChange={(e) => setFriendVisibility(e.target.value as FriendVisibility)}
                         className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
@@ -5148,7 +5165,7 @@ export const App: React.FC = () => {
                   </div>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs"
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs"
                   >
                     + Add Friend to Local Ring
                   </button>
@@ -5310,7 +5327,7 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={handleSaveEditWebring}
-                                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5"
+                                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   Save Changes
@@ -5503,7 +5520,7 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleDecideRingRequest('approve')}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold"
                             >
                               Approve
                             </button>
@@ -5601,7 +5618,7 @@ export const App: React.FC = () => {
                     />
 
                     {ring.members.length === 0 ? (
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-400">
                         No other members yet. Share the ring page link, then review the request links people send you.
                       </p>
                     ) : (
@@ -5611,7 +5628,7 @@ export const App: React.FC = () => {
                             <div className="min-w-0">
                               <span className="font-medium">{member.displayName}</span>{' '}
                               <span className="font-mono text-slate-400">{member.siteUrl}</span>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-400">
                                 {member.confirmedAt
                                   ? `Confirmed${member.lastVerifiedAt ? ` · checked ${formatRelativeTime(member.lastVerifiedAt)}` : ''}`
                                   : 'Approved, waiting for them to publish the ring'}
@@ -5755,7 +5772,7 @@ export const App: React.FC = () => {
                   </p>
                 )}
                 {friendsFilter === 'sync-problems' && !allFriends.some((f) => f.lastSyncError) && (
-                  <p className="text-xs text-slate-500 mb-3">
+                  <p className="text-xs text-slate-400 mb-3">
                     No friends have sync problems now. The last sync could use every document they publish.
                   </p>
                 )}
@@ -5800,7 +5817,7 @@ export const App: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setEditingFriendId(friend.id)}
-                                className="text-slate-500 hover:text-indigo-300 shrink-0"
+                                className="text-slate-400 hover:text-indigo-300 shrink-0"
                                 title={`Edit ${friend.displayName}`}
                                 aria-label={`Edit ${friend.displayName}`}
                               >
@@ -5884,7 +5901,7 @@ export const App: React.FC = () => {
                               {friend.siteUrl}
                             </p>
                             <p
-                              className="text-[11px] text-slate-500 mt-0.5"
+                              className="text-[11px] text-slate-400 mt-0.5"
                               title={friend.lastCrawledAt || undefined}
                             >
                               {friend.lastCrawledAt
@@ -6068,7 +6085,7 @@ export const App: React.FC = () => {
                               if (editingFriendId === friend.id) setEditingFriendId(null);
                               await refreshStudioData();
                             }}
-                            className="ml-auto text-slate-500 hover:text-rose-400 p-1"
+                            className="ml-auto text-slate-400 hover:text-rose-400 p-1"
                             title={`Remove ${friend.displayName}`}
                             aria-label={`Remove ${friend.displayName}`}
                           >
@@ -6475,7 +6492,7 @@ export const App: React.FC = () => {
                                       onClick={() =>
                                         handleSetModeration(entry.friendSiteUrl, entry.friendName, 'mute')
                                       }
-                                      className="text-slate-500 hover:text-amber-300"
+                                      className="text-slate-400 hover:text-amber-300"
                                     >
                                       Mute
                                     </button>
@@ -6483,7 +6500,7 @@ export const App: React.FC = () => {
                                       onClick={() =>
                                         handleSetModeration(entry.friendSiteUrl, entry.friendName, 'block')
                                       }
-                                      className="text-slate-500 hover:text-rose-300"
+                                      className="text-slate-400 hover:text-rose-300"
                                     >
                                       Block
                                     </button>
@@ -6686,7 +6703,7 @@ export const App: React.FC = () => {
                                     <span className="font-bold text-indigo-300">
                                       {c.friendName} ({c.friendSiteUrl})
                                     </span>
-                                    <span className="text-[10px] text-slate-500">
+                                    <span className="text-[10px] text-slate-400">
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
@@ -6705,7 +6722,7 @@ export const App: React.FC = () => {
                                     <span className="font-bold text-emerald-300">
                                       {bundle.profile.displayName} (You)
                                     </span>
-                                    <span className="text-[10px] text-slate-500">
+                                    <span className="text-[10px] text-slate-400">
                                       {new Date(c.createdAt).toLocaleDateString()}
                                     </span>
                                   </div>
@@ -6771,7 +6788,7 @@ export const App: React.FC = () => {
                       }}
                       className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
                         previewRenderMode === 'exported-http'
-                          ? 'bg-emerald-600 text-white shadow'
+                          ? 'bg-emerald-700 text-white shadow'
                           : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'
                       }`}
                     >
@@ -6987,7 +7004,7 @@ export const App: React.FC = () => {
                     <Copy className="w-3.5 h-3.5" /> Copy JSON
                   </button>
                 </div>
-                <pre className="p-5 text-xs font-mono text-emerald-300 overflow-x-auto max-h-[65vh]">
+                <pre tabIndex={0} role="region" aria-label="Generated JSON schema output" className="p-5 text-xs font-mono text-emerald-300 overflow-x-auto max-h-[65vh]">
                   {JSON.stringify(getSelectedSchemaJson(), null, 2)}
                 </pre>
               </div>
@@ -7065,7 +7082,7 @@ export const App: React.FC = () => {
                       <strong title={publishSettings.lastPublishedAt}>
                         {formatRelativeTime(publishSettings.lastPublishedAt)}
                       </strong>{' '}
-                      <span className="text-xs text-slate-500 font-mono">
+                      <span className="text-xs text-slate-400 font-mono">
                         ({new Date(publishSettings.lastPublishedAt).toLocaleString()})
                       </span>
                     </p>
@@ -7141,8 +7158,9 @@ export const App: React.FC = () => {
                         handleSetSchedule({ sync: { preset } })
                       )}
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                        <span>Anti-correlation jitter:</span>
+                        <label htmlFor="sched-sync-jitter">Anti-correlation jitter:</label>
                         <select
+                          id="sched-sync-jitter"
                           value={activeSchedule.schedule.sync.jitterMinutes || 0}
                           onChange={(e) =>
                             handleSetSchedule({ sync: { jitterMinutes: Number(e.target.value) } })
@@ -7182,6 +7200,7 @@ export const App: React.FC = () => {
                       )}
                       <div className="flex flex-wrap items-center gap-3 text-xs">
                         <select
+                          aria-label="Scheduled publish destination"
                           value={activeSchedule.schedule.publish.destination}
                           onChange={(e) =>
                             handleSetSchedule({
@@ -7204,6 +7223,7 @@ export const App: React.FC = () => {
                           Sync first
                         </label>
                         <select
+                          aria-label="Scheduled publish anti-correlation jitter"
                           value={activeSchedule.schedule.publish.jitterMinutes || 0}
                           onChange={(e) =>
                             handleSetSchedule({ publish: { jitterMinutes: Number(e.target.value) } })
@@ -7288,8 +7308,9 @@ export const App: React.FC = () => {
                       Friends see it at their next sync.
                     </p>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                      <span>Wait before publishing:</span>
+                      <label htmlFor="sched-autopublish-delay">Wait before publishing:</label>
                       <select
+                        id="sched-autopublish-delay"
                         value={activeSchedule.schedule.autoPublish.delaySeconds}
                         onChange={(e) =>
                           handleSetSchedule({
@@ -7315,7 +7336,7 @@ export const App: React.FC = () => {
                     {activeSchedule.autoPublishStatus?.lastResult && (
                       <p
                         className={`text-[11px] ${
-                          activeSchedule.autoPublishStatus.lastResult.status === 'failed' ? 'text-rose-300' : 'text-slate-500'
+                          activeSchedule.autoPublishStatus.lastResult.status === 'failed' ? 'text-rose-300' : 'text-slate-400'
                         }`}
                       >
                         Last: {activeSchedule.autoPublishStatus.lastResult.message}
@@ -7352,7 +7373,7 @@ export const App: React.FC = () => {
                       )}
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
-                        <thead className="text-slate-500 text-left">
+                        <thead className="text-slate-400 text-left">
                           <tr>
                             <th className="py-1 pr-3 font-medium">Persona</th>
                             <th className="py-1 pr-3 font-medium">Sync</th>
@@ -7425,7 +7446,7 @@ export const App: React.FC = () => {
                         />
                         Route this persona's outbound syncs via SOCKS5 / Tor / HTTP Proxy
                       </label>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-400">
                         Stored locally per persona · never exported
                       </span>
                     </div>
@@ -7528,7 +7549,7 @@ export const App: React.FC = () => {
                       >
                         {testExportResult.previewUrl} ↗
                       </button>
-                      <span className="text-slate-500">•</span>
+                      <span className="text-slate-400">•</span>
                       <span className="text-slate-400">
                         {testExportResult.filesWritten.length} files generated •{' '}
                         {testExportResult.checks.publicFriendsExported} public friend(s) in{' '}
@@ -7586,7 +7607,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleExportLocalSite}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow flex items-center gap-2"
+                    className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs shadow flex items-center gap-2"
                   >
                     <FolderOutput className="w-4 h-4" />
                     Export Static Site Now
@@ -7902,8 +7923,9 @@ export const App: React.FC = () => {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Protocol</label>
+                        <label htmlFor="deploy-protocol" className="block text-xs text-slate-400 mb-1">Protocol</label>
                         <select
+                          id="deploy-protocol"
                           value={publishSettings.protocol}
                           onChange={(e) =>
                             setPublishSettings((prev) => ({
@@ -7919,8 +7941,9 @@ export const App: React.FC = () => {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Host / Server Address</label>
+                        <label htmlFor="deploy-host" className="block text-xs text-slate-400 mb-1">Host / Server Address</label>
                         <input
+                          id="deploy-host"
                           type="text"
                           required
                           value={publishSettings.host}
@@ -7932,8 +7955,9 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Port</label>
+                        <label htmlFor="deploy-port" className="block text-xs text-slate-400 mb-1">Port</label>
                         <input
+                          id="deploy-port"
                           type="number"
                           value={publishSettings.port}
                           onChange={(e) =>
@@ -7946,8 +7970,9 @@ export const App: React.FC = () => {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Username</label>
+                        <label htmlFor="deploy-username" className="block text-xs text-slate-400 mb-1">Username</label>
                         <input
+                          id="deploy-username"
                           type="text"
                           required
                           value={publishSettings.username}
@@ -7959,8 +7984,9 @@ export const App: React.FC = () => {
                       </div>
                       {(publishSettings.protocol === 'ftp' || authMethodOf(publishSettings) === 'password') && (
                         <div>
-                          <label className="block text-xs text-slate-400 mb-1">Password</label>
+                          <label htmlFor="deploy-password" className="block text-xs text-slate-400 mb-1">Password</label>
                           <input
+                            id="deploy-password"
                             type="password"
                             value={publishSettings.password || ''}
                             onChange={(e) =>
@@ -7971,8 +7997,9 @@ export const App: React.FC = () => {
                         </div>
                       )}
                       <div>
-                        <label className="block text-xs text-slate-400 mb-1">Remote Web Root Path</label>
+                        <label htmlFor="deploy-remote-path" className="block text-xs text-slate-400 mb-1">Remote Web Root Path</label>
                         <input
+                          id="deploy-remote-path"
                           type="text"
                           required
                           value={publishSettings.remotePath}
@@ -8146,7 +8173,7 @@ export const App: React.FC = () => {
                             !publishSettings.relayHandle?.trim()
                           }
                           onClick={() => void handleClaimRelay()}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white disabled:opacity-50"
+                          className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-xs font-semibold text-white disabled:opacity-50"
                         >
                           {relayClaiming ? 'Claiming…' : 'Claim / Connect Slot'}
                         </button>
@@ -8304,10 +8331,11 @@ export const App: React.FC = () => {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1">
+                    <label htmlFor="publish-comment-provider" className="block text-xs text-slate-400 mb-1">
                       Live Comment Provider
                     </label>
                     <select
+                      id="publish-comment-provider"
                       value={publishSettings.commentProvider || 'none'}
                       onChange={(e) =>
                         handleUpdatePrivacySetting({
@@ -8506,8 +8534,8 @@ export const App: React.FC = () => {
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono"
                     />
                   </div>
-                  <div className="flex flex-col justify-center gap-1.5 text-xs pt-2">
-                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+                  <div className="flex flex-col justify-center gap-2 text-xs pt-2">
+                    <label className="inline-flex items-center gap-2 min-h-6 py-0.5 cursor-pointer text-slate-300">
                       <input
                         type="checkbox"
                         checked={publishSettings.analyticsRespectDnt !== false}
@@ -8517,11 +8545,11 @@ export const App: React.FC = () => {
                             analyticsRespectDnt: e.target.checked,
                           }))
                         }
-                        className="accent-indigo-500"
+                        className="accent-indigo-500 w-4 h-4"
                       />
                       <span>Respect Visitor Browser Do-Not-Track (DNT)</span>
                     </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+                    <label className="inline-flex items-center gap-2 min-h-6 py-0.5 cursor-pointer text-slate-300">
                       <input
                         type="checkbox"
                         checked={publishSettings.analyticsAnonymizeIp !== false}
@@ -8531,11 +8559,11 @@ export const App: React.FC = () => {
                             analyticsAnonymizeIp: e.target.checked,
                           }))
                         }
-                        className="accent-indigo-500"
+                        className="accent-indigo-500 w-4 h-4"
                       />
                       <span>Anonymize Visitor IP Addresses (<code>anonymize_ip: true</code>)</span>
                     </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+                    <label className="inline-flex items-center gap-2 min-h-6 py-0.5 cursor-pointer text-slate-300">
                       <input
                         type="checkbox"
                         checked={publishSettings.analyticsTrackRingInteractions !== false}
@@ -8545,7 +8573,7 @@ export const App: React.FC = () => {
                             analyticsTrackRingInteractions: e.target.checked,
                           }))
                         }
-                        className="accent-indigo-500"
+                        className="accent-indigo-500 w-4 h-4"
                       />
                       <span>
                         Track Webring Like / Share / Comment Clicks (<code>webring_interact</code>)
@@ -8741,7 +8769,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleSaveRemoteSettings}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow transition"
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow transition"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     Save AdSense Add-On Settings
@@ -8944,7 +8972,7 @@ export const App: React.FC = () => {
                     Spawns the headless Webring Studio MCP server over <code>stdin/stdout</code>.
                     Works even when the Webring Studio desktop window is closed!
                   </p>
-                  <pre className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 overflow-x-auto">
+                  <pre tabIndex={0} role="region" aria-label="MCP stdio configuration JSON" className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 overflow-x-auto">
                     {JSON.stringify(
                       {
                         mcpServers: {
@@ -8987,7 +9015,7 @@ export const App: React.FC = () => {
                             : 'Could not copy to clipboard — toggle "Show token" below to copy manually.'
                         );
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
                     >
                       <Copy className="w-3.5 h-3.5" /> Copy config
                     </button>
@@ -9134,10 +9162,11 @@ export const App: React.FC = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-5 space-y-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      <label htmlFor="mcp-tool-select" className="block text-xs font-semibold text-slate-300 mb-1">
                         Select MCP Tool
                       </label>
                       <select
+                        id="mcp-tool-select"
                         value={selectedMcpTool}
                         onChange={(e) => {
                           const toolName = e.target.value;
@@ -9215,10 +9244,11 @@ export const App: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      <label htmlFor="mcp-tool-args" className="block text-xs font-semibold text-slate-300 mb-1">
                         JSON Arguments (<code>params.arguments</code>)
                       </label>
                       <textarea
+                        id="mcp-tool-args"
                         rows={5}
                         value={mcpToolArgsJson}
                         onChange={(e) => setMcpToolArgsJson(e.target.value)}
@@ -9258,7 +9288,7 @@ export const App: React.FC = () => {
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
                       MCP Tool JSON-RPC Result
                     </label>
-                    <pre className="flex-1 min-h-[220px] max-h-[340px] p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-300 overflow-auto">
+                    <pre tabIndex={0} role="region" aria-label="MCP tool JSON-RPC result" className="flex-1 min-h-[220px] max-h-[340px] p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-300 overflow-auto">
                       {mcpToolOutput ||
                         '// Click "Run MCP Tool" or a Quick Test button to inspect the JSON-RPC response...'}
                     </pre>
@@ -9315,7 +9345,7 @@ export const App: React.FC = () => {
                     </span>
                   </div>
                   {!mcpInfo?.activityLog || mcpInfo.activityLog.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+                    <div className="p-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl">
                       No MCP agent calls recorded in this session yet. Use the Tool Console above or
                       connect an external MCP agent!
                     </div>
@@ -9342,7 +9372,7 @@ export const App: React.FC = () => {
                             </div>
                             <p className="text-slate-300 truncate mt-0.5">{entry.summary}</p>
                           </div>
-                          <span className="text-[10px] text-slate-500 font-mono shrink-0">
+                          <span className="text-[10px] text-slate-400 font-mono shrink-0">
                             {new Date(entry.timestamp).toLocaleTimeString()}
                           </span>
                         </div>
@@ -9533,7 +9563,7 @@ export const App: React.FC = () => {
                   </button>
                   <button
                     onClick={() => setActiveTab('publish')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold"
                   >
                     Go to Publish Tab →
                   </button>
@@ -9862,7 +9892,7 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void openSetupWizard()}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white font-semibold"
                         >
                           Open the setup wizard →
                         </button>
@@ -10938,7 +10968,7 @@ git push -u origin main --force`}
                     </div>
                     <button
                       onClick={() => setActiveTab('publish')}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                      className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold"
                     >
                       Open Publish &amp; SFTP →
                     </button>
@@ -11051,7 +11081,7 @@ git push -u origin main --force`}
                     </div>
                     <button
                       onClick={() => setActiveTab('federation')}
-                      className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                      className="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold"
                     >
                       Open Federation Settings →
                     </button>
@@ -11590,16 +11620,19 @@ git push -u origin main --force`}
       )}
 
       {/* Multi-Persona Compartmentalization Manager Modal */}
-      {showPersonaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <Modal
+        open={showPersonaModal}
+        onClose={() => setShowPersonaModal(false)}
+        labelledBy="personas-modal-title"
+        dialogClassName="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+      >
             <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
                   <Layers className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-extrabold text-white">
+                  <h2 id="personas-modal-title" className="text-lg font-extrabold text-white">
                     Online Personas & Compartmentalized Identities
                   </h2>
                   <p className="text-xs text-slate-400">
@@ -11777,7 +11810,7 @@ git push -u origin main --force`}
                                     <button
                                       type="button"
                                       onClick={() => handleRenamePersona(p.id)}
-                                      className="text-[10px] px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      className="text-[10px] px-2 py-0.5 rounded bg-emerald-700 text-white font-semibold"
                                     >
                                       Save
                                     </button>
@@ -11790,7 +11823,8 @@ git push -u origin main --force`}
                                     </button>
                                   </span>
                                 ) : (
-                                  <span
+                                  <button
+                                    type="button"
                                     onClick={() => {
                                       setEditingPersonaId(p.id);
                                       setEditingPersonaLabel(p.label);
@@ -11799,7 +11833,7 @@ git push -u origin main --force`}
                                     title="Click to rename studio label"
                                   >
                                     {p.label} ✎
-                                  </span>
+                                  </button>
                                 )}
                                 {isActive && (
                                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
@@ -11855,13 +11889,13 @@ git push -u origin main --force`}
                             <span>✨ {p.stats?.itemCount ?? 0} items</span>
                             <span>🤝 {p.stats?.friendCount ?? 0} friends</span>
                           </div>
-                          <span className="font-mono text-[10px] text-slate-500" title="Isolated SQLite Database File">
+                          <span className="font-mono text-[10px] text-slate-400" title="Isolated SQLite Database File">
                             DB: {p.dbFileName}
                           </span>
                         </div>
                         {workspaces.length > 0 && (
                           <div className="mt-2 pt-2 border-t border-slate-800/60 flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] text-slate-500 mr-0.5">Workspaces:</span>
+                            <span className="text-[10px] text-slate-400 mr-0.5">Workspaces:</span>
                             {workspaces.map((ws) => {
                               const isMember = (p.workspaceIds || []).includes(ws.id);
                               return (
@@ -11877,7 +11911,7 @@ git push -u origin main --force`}
                                   className={`px-2 py-0.5 rounded-full text-[10px] border transition inline-flex items-center gap-1 ${
                                     isMember
                                       ? 'bg-indigo-600/25 border-indigo-400/60 text-indigo-200 font-semibold'
-                                      : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
+                                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-300 hover:border-slate-700'
                                   }`}
                                 >
                                   <span
@@ -11912,10 +11946,11 @@ git push -u origin main --force`}
 
                 <form onSubmit={handleCreatePersona} className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    <label htmlFor="new-persona-label" className="block text-xs font-semibold text-slate-300 mb-1">
                       Studio Workspace Label *
                     </label>
                     <input
+                      id="new-persona-label"
                       type="text"
                       required
                       value={newPersonaLabel}
@@ -11923,16 +11958,17 @@ git push -u origin main --force`}
                       placeholder="e.g., Alt Handle / Music Alias / Professional"
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white"
                     />
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-slate-400 mt-0.5">
                       Private label shown only inside your local Studio switcher.
                     </p>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    <label htmlFor="new-persona-display-name" className="block text-xs font-semibold text-slate-300 mb-1">
                       Public Display Name / Handle *
                     </label>
                     <input
+                      id="new-persona-display-name"
                       type="text"
                       required
                       value={newPersonaDisplayName}
@@ -11943,10 +11979,11 @@ git push -u origin main --force`}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    <label htmlFor="new-persona-site-url" className="block text-xs font-semibold text-slate-300 mb-1">
                       Hosted Website URL (Domain or Subpath)
                     </label>
                     <input
+                      id="new-persona-site-url"
                       type="url"
                       value={newPersonaSiteUrl}
                       onChange={(e) => setNewPersonaSiteUrl(e.target.value)}
@@ -11961,10 +11998,11 @@ git push -u origin main --force`}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    <label htmlFor="new-persona-tagline" className="block text-xs font-semibold text-slate-300 mb-1">
                       Tagline (Optional)
                     </label>
                     <input
+                      id="new-persona-tagline"
                       type="text"
                       value={newPersonaTagline}
                       onChange={(e) => setNewPersonaTagline(e.target.value)}
@@ -11974,10 +12012,11 @@ git push -u origin main --force`}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    <label htmlFor="new-persona-theme" className="block text-xs font-semibold text-slate-300 mb-1">
                       Initial Visual Theme
                     </label>
                     <select
+                      id="new-persona-theme"
                       value={newPersonaTheme}
                       onChange={(e) => setNewPersonaTheme(e.target.value as ProfileTheme)}
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white"
@@ -11999,9 +12038,7 @@ git push -u origin main --force`}
               </div>
             </div>
             )}
-          </div>
-        </div>
-      )}
+      </Modal>
       {/* Delete Persona / Take Hosted Site Offline Modal */}
       {deleteModalTarget && window.studioApi?.getPersonaDeletePlan && (
         <DeletePersonaModal

@@ -159,7 +159,7 @@ export const SteeringRulesPanel: React.FC<SteeringRulesPanelProps> = ({
       )}
 
       {visible.length === 0 ? (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-400">
           No steering rules recorded for this persona yet. Rules appear here when you add one manually or
           when an agent commits a learned heuristic via <code className="text-slate-300">webring_record_steering_rule</code>.
         </p>
@@ -185,7 +185,7 @@ export const SteeringRulesPanel: React.FC<SteeringRulesPanelProps> = ({
                       Injected {rule.hitCount}×
                     </span>
                     {!rule.isActive && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-500">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
                         Paused
                       </span>
                     )}

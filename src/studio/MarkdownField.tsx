@@ -18,12 +18,12 @@ export function MarkdownField(props: {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const tab = (active: boolean) =>
-    `px-2 py-0.5 rounded-md text-[11px] font-semibold transition ${
+    `min-h-6 px-2 py-0.5 rounded-md text-[11px] font-semibold transition ${
       active ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
     }`;
 
   const toolBtn =
-    'px-1.5 py-0.5 rounded text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition';
+    'min-w-6 min-h-6 px-1.5 py-0.5 inline-flex items-center justify-center rounded text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition';
 
   const applyEdit = (before: string, after: string, fallback: string, block = false) => {
     const el = textareaRef.current;
@@ -71,7 +71,7 @@ export function MarkdownField(props: {
         </div>
 
         {!preview && (
-          <div className="flex flex-wrap items-center gap-0.5 border-l border-slate-800 pl-1.5" role="toolbar" aria-label="Markdown formatting">
+          <div className="flex flex-wrap items-center gap-1 border-l border-slate-800 pl-1.5" role="toolbar" aria-label="Markdown formatting">
             <button type="button" className={toolBtn} title="Bold (**text**)" onClick={() => applyEdit('**', '**', 'bold text')}>
               B
             </button>
@@ -109,7 +109,7 @@ export function MarkdownField(props: {
         <div
           className="studio-prose min-h-[5rem] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
           dangerouslySetInnerHTML={{
-            __html: renderMarkdown(props.value) || '<p class="text-slate-500">Nothing to preview.</p>',
+            __html: renderMarkdown(props.value) || '<p class="text-slate-400">Nothing to preview.</p>',
           }}
         />
       ) : (
