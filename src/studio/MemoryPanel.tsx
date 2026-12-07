@@ -258,7 +258,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
 
         <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
           {results.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">
+            <p className="text-xs text-slate-400 py-4 text-center">
               No matching memory artifacts found. Try another keyword or add a private note below.
             </p>
           ) : (
@@ -287,7 +287,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                     )}
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">{r.snippet}</p>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                     {r.authorName && <span>{r.authorName}</span>}
                     {r.tags.slice(0, 5).map((t) => (
                       <span key={t} className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">
@@ -357,7 +357,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
           </h3>
           <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
             {notes.length === 0 ? (
-              <p className="text-xs text-slate-500 py-8 text-center">
+              <p className="text-xs text-slate-400 py-8 text-center">
                 No private notes yet. Create one here or let an AI agent save working memory via MCP (
                 <code>webring_save_memory_note</code>).
               </p>

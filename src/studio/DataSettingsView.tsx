@@ -543,12 +543,12 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                       <td className="px-3 py-3 text-right font-mono text-slate-200">{p.shares}</td>
                       <td className="px-3 py-3 text-right font-mono text-slate-200">
                         {p.friends}
-                        <span className="text-slate-500 text-[10px] ml-1">({p.publicFriends} pub)</span>
+                        <span className="text-slate-400 text-[10px] ml-1">({p.publicFriends} pub)</span>
                       </td>
                       <td className="px-3 py-3 text-right font-mono text-slate-200">
                         {p.rings}
                         {p.hostedRings > 0 && (
-                          <span className="text-slate-500 text-[10px] ml-1">({p.hostedRings} hosted)</span>
+                          <span className="text-slate-400 text-[10px] ml-1">({p.hostedRings} hosted)</span>
                         )}
                       </td>
                       <td className="px-3 py-3 text-right font-mono text-slate-200">{p.hubs}</td>
@@ -631,6 +631,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="number"
+                  aria-label="Database file size limit in megabytes"
                   min={1}
                   max={100000}
                   value={limitMbInput}
@@ -772,7 +773,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                   type="button"
                   onClick={handleRunBackup}
                   disabled={busy !== null}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow transition disabled:opacity-50"
                 >
                   <Database className="w-3.5 h-3.5" />
                   {busy === 'run-backup' ? 'Backing Up…' : 'Back Up Now'}
@@ -782,11 +783,12 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-800">
               <div className="md:col-span-2 space-y-1">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <label htmlFor="backup-dest-folder" className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Backup Destination Folder
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="backup-dest-folder"
                     type="text"
                     readOnly
                     value={settings.backupDir}
@@ -803,11 +805,12 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <label htmlFor="backup-retention-limit" className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Backup Retention Limit (per persona)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
+                    id="backup-retention-limit"
                     type="number"
                     min={1}
                     max={100}
@@ -828,7 +831,7 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                     Save
                   </button>
                 </div>
-                <p className="text-[10px] text-slate-500">Oldest backup is replaced once limit is reached.</p>
+                <p className="text-[10px] text-slate-400">Oldest backup is replaced once limit is reached.</p>
               </div>
             </div>
           </div>
@@ -863,8 +866,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-400">Frequency</label>
+                <label htmlFor="backup-sched-freq" className="text-[11px] font-semibold text-slate-400">Frequency</label>
                 <select
+                  id="backup-sched-freq"
                   value={settings.schedule.mode}
                   onChange={(e) =>
                     setSettings({
@@ -883,8 +887,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
 
               {settings.schedule.mode === 'single' ? (
                 <div className="space-y-1 sm:col-span-2">
-                  <label className="text-[11px] font-semibold text-slate-400">Date &amp; Time</label>
+                  <label htmlFor="backup-sched-single" className="text-[11px] font-semibold text-slate-400">Date &amp; Time</label>
                   <input
+                    id="backup-sched-single"
                     type="datetime-local"
                     value={settings.schedule.singleAt}
                     onChange={(e) =>
@@ -900,8 +905,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                 <>
                   {settings.schedule.mode === 'weekly' && (
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-slate-400">Day of Week</label>
+                      <label htmlFor="backup-sched-weekday" className="text-[11px] font-semibold text-slate-400">Day of Week</label>
                       <select
+                        id="backup-sched-weekday"
                         value={settings.schedule.weekday}
                         onChange={(e) =>
                           setSettings({
@@ -921,8 +927,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                   )}
                   {settings.schedule.mode === 'monthly' && (
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-slate-400">Day of Month (1–28)</label>
+                      <label htmlFor="backup-sched-dom" className="text-[11px] font-semibold text-slate-400">Day of Month (1–28)</label>
                       <input
+                        id="backup-sched-dom"
                         type="number"
                         min={1}
                         max={28}
@@ -938,8 +945,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
                     </div>
                   )}
                   <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-slate-400">Time</label>
+                    <label htmlFor="backup-sched-time" className="text-[11px] font-semibold text-slate-400">Time</label>
                     <input
+                      id="backup-sched-time"
                       type="time"
                       value={settings.schedule.time}
                       onChange={(e) =>
@@ -955,8 +963,9 @@ export const DataSettingsView: React.FC<DataSettingsViewProps> = ({
               )}
 
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-slate-400">Personas to Back Up</label>
+                <label htmlFor="backup-sched-scope" className="text-[11px] font-semibold text-slate-400">Personas to Back Up</label>
                 <select
+                  id="backup-sched-scope"
                   value={settings.schedule.scope}
                   onChange={(e) =>
                     setSettings({

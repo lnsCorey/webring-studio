@@ -149,16 +149,16 @@ export function McpApprovalModal(props: {
         </h2>
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-          <span className="text-slate-500">Persona</span>
+          <span className="text-slate-400">Persona</span>
           <PersonaChip personaId={item.personaId} name={item.personaName} />
           <TierBadge tier={item.tier} />
           {item.client && <span className="text-slate-400">from {item.client}</span>}
-          <span className="text-slate-500">· asked {new Date(item.requestedAt).toLocaleTimeString()}</span>
+          <span className="text-slate-400">· asked {new Date(item.requestedAt).toLocaleTimeString()}</span>
         </div>
 
         {paths.length > 0 && (
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 space-y-1">
-            <p className="text-slate-500">Files on this computer it uses:</p>
+            <p className="text-slate-400">Files on this computer it uses:</p>
             {paths.map((value) => (
               <p key={value}>
                 <PathLine value={value} />
@@ -225,7 +225,7 @@ export function McpApprovalModal(props: {
             </button>
           </div>
         </div>
-        <p className="text-[11px] text-slate-500">Escape closes this and leaves the request waiting in the AI Agent (MCP) tab.</p>
+        <p className="text-[11px] text-slate-400">Escape closes this and leaves the request waiting in the AI Agent (MCP) tab.</p>
       </div>
     </div>
   );
@@ -254,7 +254,7 @@ export function McpApprovalPanel(props: {
       <div className="space-y-2">
         <div className="text-xs font-bold text-amber-300">Pending requests ({props.pending.length})</div>
         {props.pending.length === 0 ? (
-          <p className="text-[11px] text-slate-500">Nothing is waiting. Outward requests from agents appear here and in a pop-up.</p>
+          <p className="text-[11px] text-slate-400">Nothing is waiting. Outward requests from agents appear here and in a pop-up.</p>
         ) : (
           props.pending.map((item) => (
             <div key={item.id} className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">

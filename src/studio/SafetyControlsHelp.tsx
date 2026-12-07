@@ -29,7 +29,7 @@ export function SafetyControlsHelp() {
           </p>
         </div>
 
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 pt-1">Notices</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400 pt-1">Notices</h4>
         <Entry
           title="Security banners (yellow and red, at the top)"
           tone="text-amber-300"
@@ -78,7 +78,7 @@ export function SafetyControlsHelp() {
           }
         />
 
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 pt-2">AI agents (MCP)</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400 pt-2">AI agents (MCP)</h4>
         <Entry
           title="Read-only mode and “Allow agents to read private data”"
           tone="text-indigo-300"
@@ -122,7 +122,7 @@ export function SafetyControlsHelp() {
           }
         />
 
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 pt-2">Exporting and publishing</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400 pt-2">Exporting and publishing</h4>
         <Entry
           title="Export folder rules"
           tone="text-emerald-300"

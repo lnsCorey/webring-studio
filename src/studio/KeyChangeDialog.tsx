@@ -100,7 +100,7 @@ export function KeyChangeDialog(props: {
             </h2>
             <p className="text-xs text-indigo-400 font-mono mt-0.5">{friend.siteUrl}</p>
           </div>
-          <button type="button" onClick={props.onClose} className="text-slate-500 hover:text-slate-200 p-1" aria-label="Close">
+          <button type="button" onClick={props.onClose} className="text-slate-400 hover:text-slate-200 p-1" aria-label="Close">
             <X className="w-4 h-4" />
           </button>
         </div>

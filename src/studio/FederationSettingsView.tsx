@@ -355,9 +355,9 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
                 <span aria-hidden="true">🦋</span> Bluesky (ATProto — Direct)
-              </h3>
+              </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Cross-post new Webring posts with a canonical link card and pull replies into Studio.
               </p>
@@ -444,7 +444,7 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
               type="button"
               disabled={busy !== null || !handle.trim()}
               onClick={() => void handleTest()}
-              className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               {busy === 'test' ? 'Testing…' : 'Test & Connect'}
@@ -476,9 +476,9 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
                 <span aria-hidden="true">🐘</span> Fediverse (ActivityPub)
-              </h3>
+              </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Client-signed RSA-SHA256 delivery + Passive Hub Mailbox (<code>ap-mailbox</code>) for Mastodon replies while offline.
               </p>
@@ -583,10 +583,10 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
       <section className="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-sky-400" />
               Federated Replies Inbox ({replies.length})
-            </h3>
+            </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               Replies to your cross-posted Webring items, cached locally in SQLite. Reply directly from Studio.
             </p>
@@ -603,7 +603,7 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
         </div>
 
         {replies.length === 0 ? (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-400">
             No federated replies cached yet. Cross-post an item to Bluesky (from Posts &amp; Shares or the New Post
             composer), then click <strong>Pull Bluesky Replies Now</strong>.
           </p>
@@ -658,12 +658,12 @@ export const FederationSettingsView: React.FC<FederationSettingsViewProps> = ({
                       className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
                     />
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-slate-500">{replyDraft.length} / 300</span>
+                      <span className="text-[11px] text-slate-400">{replyDraft.length} / 300</span>
                       <button
                         type="button"
                         disabled={busy !== null || !replyDraft.trim()}
                         onClick={() => void handleSendReply(rep)}
-                        className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                       >
                         <Send className="w-3 h-3" />
                         {busy === `reply:${rep.id}` ? 'Sending…' : 'Send Bluesky Reply'}

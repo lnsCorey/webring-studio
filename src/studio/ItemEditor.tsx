@@ -190,7 +190,7 @@ export function ItemEditor(props: {
         <button type="button" onClick={props.onCancel} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs">
           Cancel
         </button>
-        <span className="text-[11px] text-slate-500">Its address stays the same, so friends' likes and comments stay with it.</span>
+        <span className="text-[11px] text-slate-400">Its address stays the same, so friends' likes and comments stay with it.</span>
       </div>
     </form>
   );

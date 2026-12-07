@@ -321,7 +321,7 @@ export function WorkspacesManagerSection(props: {
                                 {selected ? '✓ ' : '+ '}
                                 {p.label}
                                 {otherCount > 0 && (
-                                  <span className="text-[10px] text-slate-500 ml-1">
+                                  <span className="text-[10px] text-slate-400 ml-1">
                                     (+{otherCount} other)
                                   </span>
                                 )}
@@ -355,7 +355,7 @@ export function WorkspacesManagerSection(props: {
                         <button
                           type="button"
                           onClick={() => void saveEdit(ws.id)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                          className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold"
                         >
                           Save
                         </button>
@@ -385,7 +385,7 @@ export function WorkspacesManagerSection(props: {
                         )}
                       </div>
                       {ws.description && <p className="text-xs text-slate-400">{ws.description}</p>}
-                      <p className="text-[10px] text-slate-500 font-mono">ID: {ws.id}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">ID: {ws.id}</p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {!isActive && (
@@ -432,6 +432,7 @@ export function WorkspacesManagerSection(props: {
             </h4>
             <button
               type="button"
+              aria-label="Cancel workspace deletion"
               onClick={() => setDeletingWs(null)}
               className="p-1 rounded hover:bg-slate-800 text-slate-400"
             >
@@ -724,7 +725,7 @@ export function WorkspaceScopedTokensPanel(props: {
       </div>
 
       {props.workspaces.length === 0 ? (
-        <p className="text-xs text-slate-500 italic">
+        <p className="text-xs text-slate-400 italic">
           Create a Workspace in the Personas & Workspaces manager to generate workspace-scoped MCP tokens.
         </p>
       ) : (
@@ -756,7 +757,7 @@ export function WorkspaceScopedTokensPanel(props: {
           <button
             type="submit"
             disabled={creating || !effectiveWsId}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <KeyRound className="w-3.5 h-3.5" />
             {creating ? 'Generating…' : 'Generate Scoped Token'}
@@ -772,6 +773,7 @@ export function WorkspaceScopedTokensPanel(props: {
             </span>
             <button
               type="button"
+              aria-label="Dismiss new token notice"
               onClick={() => setNewlyCreated(null)}
               className="text-slate-400 hover:text-white"
             >
@@ -788,7 +790,7 @@ export function WorkspaceScopedTokensPanel(props: {
                 const ok = await props.onCopyText(newlyCreated.accessToken);
                 if (ok) setCopied(true);
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1 shrink-0"
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 shrink-0"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Copied' : 'Copy Token'}
@@ -816,7 +818,7 @@ export function WorkspaceScopedTokensPanel(props: {
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                     {ws?.name || tok.workspaceId}
                   </span>
-                  <span className="text-[10px] font-mono text-slate-500">{tok.tokenHint}</span>
+                  <span className="text-[10px] font-mono text-slate-400">{tok.tokenHint}</span>
                 </div>
                 <button
                   type="button"

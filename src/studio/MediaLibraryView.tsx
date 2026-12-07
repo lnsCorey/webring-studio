@@ -205,18 +205,18 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
               <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center">
                 <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
                   <div className="text-xs font-bold text-white">{selectedAlbum.photos.length}</div>
-                  <div className="text-[10px] text-slate-500">Items</div>
+                  <div className="text-[10px] text-slate-400">Items</div>
                 </div>
                 <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
                   <div className="text-xs font-bold text-pink-300">{albumStats.likes}</div>
-                  <div className="text-[10px] text-slate-500">Likes</div>
+                  <div className="text-[10px] text-slate-400">Likes</div>
                 </div>
                 <div className="p-1.5 rounded-lg bg-slate-950 border border-slate-800">
                   <div className="text-xs font-bold text-sky-300">{albumStats.shares}</div>
-                  <div className="text-[10px] text-slate-500">Shares</div>
+                  <div className="text-[10px] text-slate-400">Shares</div>
                 </div>
               </div>
-              <div className="mt-2 text-[11px] text-slate-500 space-y-0.5">
+              <div className="mt-2 text-[11px] text-slate-400 space-y-0.5">
                 <div>Created: {formatShortDate(selectedAlbum.createdAt)}</div>
                 <div>Updated: {formatShortDate(selectedAlbum.updatedAt)}</div>
               </div>
@@ -268,7 +268,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                     </label>
                   ))}
                 </div>
-                <span className="text-slate-500">
+                <span className="text-slate-400">
                   Page: <code className="text-slate-300">{selectedAlbum.pageUrl}</code>
                   {lastPublishedAt && !isPlaceholderSiteUrl(siteUrl) && (
                     <button
@@ -291,7 +291,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                   <button
                     type="button"
                     onClick={handleSaveAlbum}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                    className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-semibold"
                   >
                     Save Album
                   </button>
@@ -305,7 +305,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                   <Plus className="w-3.5 h-3.5" />
                   {isImportingPhotos ? 'Importing…' : 'Add Photos'}
                 </button>
-                <span className="text-xs text-slate-500">or drop JPEG/PNG files here</span>
+                <span className="text-xs text-slate-400">or drop JPEG/PNG files here</span>
               </div>
             </div>
           </div>
@@ -313,7 +313,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
           {/* Individual Album Media Items (Card View or List View) */}
           <div className="border-t border-slate-800 pt-4">
             {selectedAlbum.photos.length === 0 ? (
-              <p className="text-sm text-slate-500 py-10 text-center">
+              <p className="text-sm text-slate-400 py-10 text-center">
                 No media items in this album yet. Click <strong>Add Photos</strong> or drop images here.
               </p>
             ) : photosViewMode === 'cards' ? (
@@ -363,7 +363,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                           onBlur={() => handleSavePhotoDetails(photo.id)}
                           className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300"
                         />
-                        <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+                        <div className="text-[10px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
                           <span>Added {formatShortDate(photo.createdAt)}</span>
                           <span>· ♥ {pStats.likes}</span>
                           <span>· ↻ {pStats.shares}</span>
@@ -616,7 +616,7 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                   {a.description && (
                     <p className="text-xs text-slate-400 line-clamp-2">{a.description}</p>
                   )}
-                  <div className="mt-auto pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <div className="mt-auto pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <div className="space-y-0.5">
                       <div>Created {formatShortDate(a.createdAt)}</div>
                       <div>Updated {formatRelativeTime(a.updatedAt)}</div>
@@ -666,8 +666,8 @@ export function MediaLibraryView(props: MediaLibraryViewProps) {
                   <span className="font-mono text-slate-200">{a.photos.length} items</span>
                   <span className="text-pink-300">♥ {stats.likes}</span>
                   <span className="text-sky-300">↻ {stats.shares}</span>
-                  <span className="text-[11px] text-slate-500">Created {formatShortDate(a.createdAt)}</span>
-                  <span className="text-[11px] text-slate-500">Updated {formatRelativeTime(a.updatedAt)}</span>
+                  <span className="text-[11px] text-slate-400">Created {formatShortDate(a.createdAt)}</span>
+                  <span className="text-[11px] text-slate-400">Updated {formatRelativeTime(a.updatedAt)}</span>
                 </div>
               </button>
             );

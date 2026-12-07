@@ -156,7 +156,7 @@ export function SftpSecurityControls(props: {
       )}
 
       <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-2">
-        <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+        <KeyRound className="w-3.5 h-3.5 text-slate-400" />
         {pinned ? (
           <>
             <span>

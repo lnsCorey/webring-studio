@@ -125,7 +125,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ gravity: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Higher = older posts decay faster</span>
+              <span className="block text-[10px] text-slate-400">Higher = older posts decay faster</span>
             </label>
 
             <label className="space-y-1">
@@ -142,7 +142,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ closeFriendBoost: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Friends marked close / family / favorite</span>
+              <span className="block text-[10px] text-slate-400">Friends marked close / family / favorite</span>
             </label>
 
             <label className="space-y-1">
@@ -159,7 +159,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ commentWeight: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Boosts active conversations</span>
+              <span className="block text-[10px] text-slate-400">Boosts active conversations</span>
             </label>
 
             <label className="space-y-1">
@@ -176,7 +176,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ endorsementWeight: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Likes &amp; shares from your ring</span>
+              <span className="block text-[10px] text-slate-400">Likes &amp; shares from your ring</span>
             </label>
 
             <label className="space-y-1">
@@ -193,7 +193,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ interestBoost: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Matches your Profile interests</span>
+              <span className="block text-[10px] text-slate-400">Matches your Profile interests</span>
             </label>
 
             <label className="space-y-1">
@@ -210,7 +210,7 @@ export const FeedRankingControls: React.FC<FeedRankingControlsProps> = ({ config
                 onChange={(e) => patch({ albumBoost: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
-              <span className="block text-[10px] text-slate-500">Lifts visual album posts</span>
+              <span className="block text-[10px] text-slate-400">Lifts visual album posts</span>
             </label>
           </div>
         </div>

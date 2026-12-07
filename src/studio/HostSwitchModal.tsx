@@ -75,7 +75,7 @@ export const HostSwitchModal: React.FC<HostSwitchModalProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold flex items-center gap-1.5">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
               {previousMethod === 'github' ? (
                 <Globe className="w-3.5 h-3.5 text-slate-400" />
               ) : previousMethod === 'relay' ? (

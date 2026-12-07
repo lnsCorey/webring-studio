@@ -104,7 +104,7 @@ export function ProfileImagePicker(props: {
             placeholder="or an image address: https://…"
             className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs focus:border-indigo-500 focus:outline-none"
           />
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[11px] text-slate-400">
             {source}
             {props.value !== props.savedValue && (
               <span className="text-amber-300"> · {props.unsavedNote || 'save the profile to apply'}</span>

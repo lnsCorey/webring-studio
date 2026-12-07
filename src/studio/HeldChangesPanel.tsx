@@ -45,7 +45,7 @@ export function HeldChangesPanel(props: {
       <ul className="space-y-1 max-h-48 overflow-y-auto">
         {[...props.changes].reverse().map((change, i) => (
           <li key={`${change.at}-${i}`} className="text-xs text-slate-200">
-            {change.summary} <span className="text-slate-500">— {relative(change.at)}</span>
+            {change.summary} <span className="text-slate-400">— {relative(change.at)}</span>
           </li>
         ))}
       </ul>

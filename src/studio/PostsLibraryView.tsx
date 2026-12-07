@@ -270,13 +270,13 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
         </div>
 
         <div className="relative flex-1 min-w-[12rem]">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search posts, likes, shares, tags…"
-            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
           />
         </div>
       </div>
@@ -318,7 +318,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     <p className="text-xs text-slate-400 truncate mt-0.5">{item.commentary}</p>
                   )}
                 </button>
-                <div className="flex items-center gap-3 text-[11px] text-slate-500 shrink-0">
+                <div className="flex items-center gap-3 text-[11px] text-slate-400 shrink-0">
                   {commentCount > 0 && <span className="text-emerald-400">💬 {commentCount}</span>}
                   <span title={formatFullLocalTime(item.createdAt)}>{formatDate(item.createdAt)}</span>
                   <button
@@ -327,7 +327,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                       setSelectedItemId(item.id);
                       setEditingItemId(item.id);
                     }}
-                    className="text-slate-500 hover:text-indigo-300"
+                    className="text-slate-400 hover:text-indigo-300"
                     title="Edit"
                     aria-label={`Edit ${item.title}`}
                   >
@@ -336,7 +336,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                   <button
                     type="button"
                     onClick={() => handleDeleteItem(item)}
-                    className="text-slate-500 hover:text-rose-400"
+                    className="text-slate-400 hover:text-rose-400"
                     title="Delete"
                     aria-label={`Delete ${item.title}`}
                   >
@@ -371,7 +371,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${meta.badgeClass}`}>
                       {meta.label}
                     </span>
-                    <span className="text-[11px] text-slate-500" title={formatFullLocalTime(item.createdAt)}>{formatDate(item.createdAt)}</span>
+                    <span className="text-[11px] text-slate-400" title={formatFullLocalTime(item.createdAt)}>{formatDate(item.createdAt)}</span>
                   </div>
                   {item.mediaUrl && (
                     <img
@@ -385,7 +385,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     <p className="text-xs text-slate-400 line-clamp-3 whitespace-pre-line">{item.commentary}</p>
                   )}
                 </button>
-                <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="truncate">{commentCount > 0 ? `💬 ${commentCount} · ` : ''}{item.category}</span>
                     {(() => {
@@ -467,7 +467,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                         setSelectedItemId(item.id);
                         setEditingItemId(item.id);
                       }}
-                      className="text-slate-500 hover:text-indigo-300"
+                      className="text-slate-400 hover:text-indigo-300"
                       title="Edit"
                     >
                       <Pencil className="w-3.5 h-3.5" />
@@ -475,7 +475,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(item)}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="text-slate-400 hover:text-rose-400"
                       title="Delete"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -501,8 +501,8 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                 <span className={`text-[11px] uppercase font-bold px-2.5 py-0.5 rounded-full ${itemMeta(selectedItem).badgeClass}`}>
                   {itemMeta(selectedItem).label}
                 </span>
-                <span className="text-xs text-slate-500" title={formatFullLocalTime(selectedItem.createdAt)}>{formatDate(selectedItem.createdAt)}</span>
-                {selectedItem.updatedAt && <span className="text-[11px] text-slate-500">(edited)</span>}
+                <span className="text-xs text-slate-400" title={formatFullLocalTime(selectedItem.createdAt)}>{formatDate(selectedItem.createdAt)}</span>
+                {selectedItem.updatedAt && <span className="text-[11px] text-slate-400">(edited)</span>}
               </div>
               <div className="flex items-center gap-2">
                 {editingItemId !== selectedItem.id && (
@@ -612,7 +612,7 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     </div>
                   );
                 })()}
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400 font-mono">
                   <span className="truncate">{selectedItem.canonicalUrl}</span>
                   <span>{selectedItem.category}</span>
                 </div>
