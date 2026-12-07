@@ -81,6 +81,8 @@ import {
 import { showSplash } from './splash';
 import { savePost, unsavePost } from './services/savedPosts';
 import { DataManagementService } from './services/dataManagement';
+import { MasBookmarkManager } from './services/masBookmarks';
+import { installMacApplicationMenu } from './services/appMenu';
 
 // Lets the Studio window show Media Library images: studio-media://local/<path> maps to the
 // active persona's library file for media/<path>. Must be registered before the app is ready.
@@ -105,6 +107,7 @@ let mcpHttpServer: McpHttpServer;
 let scheduler: Scheduler;
 let autoPublisher: AutoPublisher;
 let dataManagement: DataManagementService;
+let masBookmarks: MasBookmarkManager | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let startupComplete = false;
@@ -235,6 +238,7 @@ async function pickExportFolder(): Promise<string | null> {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose Export Folder for Static Profile Website',
     properties: ['openDirectory', 'createDirectory'],
+    securityScopedBookmarks: true,
   });
   if (res.canceled || res.filePaths.length === 0) return null;
   const chosen = res.filePaths[0];
@@ -248,6 +252,7 @@ async function pickExportFolder(): Promise<string | null> {
     });
     return null;
   }
+  masBookmarks?.record(chosen, res.bookmarks);
   ctx.db.updateProfile({ publishSettings: { ...ctx.db.getProfile().publishSettings, exportPath: chosen } });
   return chosen;
 }
@@ -421,6 +426,9 @@ function createTray() {
 
 async function initServices() {
   const userDataDir = app.getPath('userData');
+  // Restore macOS App Sandbox security-scoped bookmarks before scheduled exports/backups start
+  masBookmarks = new MasBookmarkManager(userDataDir, app);
+  masBookmarks.restoreAll();
   // Seal each persona's Ed25519 private key and project-scoped MCP tokens with the OS keychain
   const osKeyCipher = {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -763,7 +771,12 @@ if (!gotTheLock) {
     if (process.platform === 'darwin' && !app.isPackaged && fs.existsSync(assetPath('dock-icon.png'))) {
       app.dock?.setIcon(nativeImage.createFromPath(assetPath('dock-icon.png')));
     }
-    app.setAboutPanelOptions({ applicationName: 'Webring Studio', iconPath: assetPath('app-icon.png') });
+    app.setAboutPanelOptions({
+      applicationName: 'Webring Studio',
+      copyright: 'Copyright © 2026 Corey Lines',
+      iconPath: assetPath('app-icon.png'),
+    });
+    installMacApplicationMenu();
     // The window's CSP names the preview's origin, so pick its port first
     await localPreviewServer.reservePort().catch(() => 0);
     createWindow(!startHidden && !splashDone);
@@ -820,6 +833,7 @@ app.on('before-quit', () => {
   dataManagement?.stopScheduler();
   autoPublisher?.dispose();
   void localPreviewServer?.stop();
+  masBookmarks?.stopAll();
 });
 
 function registerIpcHandlers() {
@@ -1656,8 +1670,10 @@ function registerIpcHandlers() {
     const res = await dialog.showOpenDialog(mainWindow, {
       title: 'Choose your SSH private key file',
       properties: ['openFile', 'showHiddenFiles'],
+      securityScopedBookmarks: true,
     });
     if (res.canceled || res.filePaths.length === 0) return null;
+    masBookmarks?.record(res.filePaths[0], res.bookmarks);
     const ctx = personaManager.getActiveContext();
     ctx.db.updateProfile({
       publishSettings: { ...ctx.db.getProfile().publishSettings, sftpPrivateKeyPath: res.filePaths[0], sftpAuthMethod: 'privateKey' },
@@ -1958,8 +1974,10 @@ function registerIpcHandlers() {
     const result = await dialog.showOpenDialog({
       title: 'Choose Backup Destination Folder',
       properties: ['openDirectory', 'createDirectory'],
+      securityScopedBookmarks: true,
     });
     if (result.canceled || !result.filePaths[0]) return null;
+    masBookmarks?.record(result.filePaths[0], result.bookmarks);
     return result.filePaths[0];
   });
   ipcMain.handle('studio:data-pick-restore-file', async () => {

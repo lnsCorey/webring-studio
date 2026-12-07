@@ -1,0 +1,39 @@
+# Mac App Store (MAS) packaging configuration for Webring Studio.
+# Usage (on macOS with Apple Distribution + Mac Installer Distribution certs installed):
+#   npm run dist:mas      -> signed universal .pkg for App Store Connect / Transporter
+#   npm run dist:mas-dev  -> locally runnable sandboxed mas-dev build for QA
+#
+# Before running:
+#   1. Replace TEAM_ID in build/entitlements.mas.plist with your Apple Developer Team ID.
+#   2. Place your Mac App Store provisioning profile at build/mas.provisionprofile
+#      (and development profile at build/mas-dev.provisionprofile for mas-dev).
+extends: ./electron-builder.yml
+
+mac:
+  icon: build/icon.icns
+  category: public.app-category.social-networking
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    LSMinimumSystemVersion: "12.0"
+    ITSAppUsesNonExemptEncryption: true
+  target:
+    - target: mas
+      arch:
+        - universal
+
+mas:
+  type: distribution
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mas.plist
+  entitlementsInherit: build/entitlements.mas.inherit.plist
+  provisioningProfile: build/mas.provisionprofile
+
+masDev:
+  type: development
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mas.plist
+  entitlementsInherit: build/entitlements.mas.inherit.plist
+  provisioningProfile: build/mas-dev.provisionprofile
