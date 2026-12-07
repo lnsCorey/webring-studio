@@ -3,7 +3,7 @@
 **Effective Date:** December 7, 2026  
 **Publisher:** Corey Lines  
 **Website:** https://studio.lines2code.com  
-**Contact:** `<SUPPORT_EMAIL_PLACEHOLDER>`
+**Contact:** `corey@lines2code.com`
 
 By downloading, installing, or using **Webring Studio** (the "Software"), you agree to these Terms of Service ("Terms"). If you do not agree, do not install or use the Software.
 
@@ -45,7 +45,7 @@ We may update these Terms from time to time. The latest version will always be p
 
 ## 8. Contact
 
-Questions or support requests can be sent to Corey Lines at `<SUPPORT_EMAIL_PLACEHOLDER>` or via https://studio.lines2code.com/support.html.
+Questions or support requests can be sent to Corey Lines at `corey@lines2code.com` or via https://studio.lines2code.com/support.html.
 
 ---
 
