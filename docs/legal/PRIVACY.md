@@ -3,7 +3,7 @@
 **Effective Date:** December 7, 2026  
 **Publisher:** Corey Lines  
 **Website:** https://studio.lines2code.com  
-**Contact:** `<SUPPORT_EMAIL_PLACEHOLDER>`
+**Contact:** `corey@lines2code.com`
 
 ## Overview
 
@@ -51,7 +51,7 @@ If we update this Privacy Policy, we will post the revised version at https://st
 
 ## 7. Contact
 
-If you have questions about this Privacy Policy, please contact Corey Lines at `<SUPPORT_EMAIL_PLACEHOLDER>`.
+If you have questions about this Privacy Policy, please contact Corey Lines at `corey@lines2code.com`.
 
 ---
 

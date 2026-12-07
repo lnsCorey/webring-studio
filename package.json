@@ -1,8 +1,8 @@
 {
   "name": "webring-studio",
   "version": "1.0.0",
-  "author": "Webring Studio Contributors",
-  "license": "GPL-3.0-or-later",
+  "author": "Corey Lines",
+  "license": "Apache-2.0",
   "description": "Self-contained federated personal profile & webring studio with static JSON generation and ATProto did:web identity",
   "main": "dist-electron/electron/main.js",
   "engines": {
