@@ -474,3 +474,45 @@ export function makeFaviconImages(source: Buffer): { png: EncodedImage; ico: Buf
     ico: encodeIcoFromPng(png32.buffer, 32, 32),
   };
 }
+
+export const OG_CARD_WIDTH = 1200;
+export const OG_CARD_HEIGHT = 630;
+
+/** Center-crops an image to the target aspect ratio and scales it to exact `targetW × targetH`. */
+export function cropAndResizeCover(image: RawImage, targetW: number, targetH: number): RawImage {
+  const { width: w, height: h, data } = image;
+  const targetRatio = targetW / targetH;
+  const srcRatio = w / h;
+  let cropW = w;
+  let cropH = h;
+  if (srcRatio > targetRatio) {
+    cropW = Math.max(1, Math.round(h * targetRatio));
+  } else if (srcRatio < targetRatio) {
+    cropH = Math.max(1, Math.round(w / targetRatio));
+  }
+  const x0 = Math.floor((w - cropW) / 2);
+  const y0 = Math.floor((h - cropH) / 2);
+  const out = new Uint8Array(targetW * targetH * 4);
+  for (let oy = 0; oy < targetH; oy++) {
+    const sy = Math.min(h - 1, y0 + Math.floor(((oy + 0.5) * cropH) / targetH));
+    for (let ox = 0; ox < targetW; ox++) {
+      const sx = Math.min(w - 1, x0 + Math.floor(((ox + 0.5) * cropW) / targetW));
+      const src = (sy * w + sx) * 4;
+      const dst = (oy * targetW + ox) * 4;
+      out[dst] = data[src];
+      out[dst + 1] = data[src + 1];
+      out[dst + 2] = data[src + 2];
+      out[dst + 3] = data[src + 3];
+    }
+  }
+  return { width: targetW, height: targetH, data: out };
+}
+
+/** Derives a 1200×630 JPEG Open Graph preview card from any local JPEG/PNG image buffer. */
+export function makeOgCoverImage(source: Buffer): EncodedImage {
+  const { image } = decodeImage(source);
+  const orientation = readJpegOrientation(source);
+  const oriented = applyOrientation(image, orientation);
+  const resized = cropAndResizeCover(oriented, OG_CARD_WIDTH, OG_CARD_HEIGHT);
+  return encodeImage(resized, 'jpeg', JPEG_QUALITY);
+}

@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
+import { resolveFriendAvatarUrl } from '../../src/shared/avatar';
 import {
   DraftAnnotationRecord,
   formatAnnotationBlock,
@@ -24,6 +25,8 @@ import {
   AnalyticsAddon,
   assertAllowedMediaReference,
   buildCanonicalUrl,
+  buildPostSlug,
+  postPageUrl,
   isAllowedMediaReference,
   buildDidDocument,
   canonicalizeJson,
@@ -1706,6 +1709,15 @@ export class StudioDatabase {
     const itemColumns = this.db.prepare('PRAGMA table_info(items)').all() as Array<{ name: string }>;
     if (!itemColumns.some((c) => c.name === 'updated_at')) {
       this.db.exec('ALTER TABLE items ADD COLUMN updated_at TEXT;');
+    }
+    if (!itemColumns.some((c) => c.name === 'slug')) {
+      this.db.exec('ALTER TABLE items ADD COLUMN slug TEXT;');
+    }
+    const unsluggedPosts = this.db
+      .prepare("SELECT id, title FROM items WHERE type = 'post' AND (slug IS NULL OR slug = '') ORDER BY created_at ASC")
+      .all() as Array<{ id: string; title: string }>;
+    for (const row of unsluggedPosts) {
+      this.db.prepare('UPDATE items SET slug = ? WHERE id = ?').run(buildPostSlug(row.id, row.title), row.id);
     }
 
     // One pinned key per site, shared by friends, ring hubs, applicants and members
@@ -4406,10 +4418,13 @@ export class StudioDatabase {
       // its old address, so follow the current one
       const storedTarget = String(r.target_url);
       const targetUrl = storedTarget.endsWith(`/api/items.json#item-${id}`) ? canonicalUrl : storedTarget;
+      const itemType = (r.type as SharedItemType) || 'like';
+      const postSlug =
+        itemType === 'post' ? (r.slug ? String(r.slug) : buildPostSlug(id, String(r.title))) : undefined;
       return {
         id,
         canonicalUrl,
-        type: (r.type as SharedItemType) || 'like',
+        type: itemType,
         title: String(r.title),
         targetUrl,
         targetAuthorUrl: r.target_author_url ? String(r.target_author_url) : undefined,
@@ -4422,6 +4437,7 @@ export class StudioDatabase {
         tags: JSON.parse(String(r.tags_json || '[]')),
         createdAt: String(r.created_at),
         ...(r.updated_at ? { updatedAt: String(r.updated_at) } : {}),
+        ...(postSlug ? { slug: postSlug, pageUrl: postPageUrl(postSlug) } : {}),
         ...((() => {
           const event = r.type === 'post' ? parseStoredJson<ItemEvent>(r.event_json, ItemEventSchema) : undefined;
           return event ? { event } : {};
@@ -4467,13 +4483,14 @@ export class StudioDatabase {
       input.targetUrl && input.targetUrl.trim() ? input.targetUrl.trim() : selfCanonicalUrl;
 
     const resolvedTitle = defaultItemTitle(input.type, input.title, input.commentary, input.targetAuthorName);
+    const postSlug = input.type === 'post' ? buildPostSlug(id, resolvedTitle) : null;
 
     this.db
       .prepare(
         `INSERT INTO items (
           id, type, title, target_url, target_author_url, target_author_name,
-          via_url, category, commentary, media_url, rating, tags_json, created_at, event_json, listing_json, vouch_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          via_url, category, commentary, media_url, rating, tags_json, created_at, event_json, listing_json, vouch_json, slug
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -4491,7 +4508,8 @@ export class StudioDatabase {
         now,
         event ? JSON.stringify(event) : null,
         listing ? JSON.stringify(listing) : null,
-        vouch ? JSON.stringify(vouch) : null
+        vouch ? JSON.stringify(vouch) : null,
+        postSlug
       );
 
     return this.getItems().find((i) => i.id === id)!;
@@ -4598,7 +4616,7 @@ export class StudioDatabase {
       did: r.did ? String(r.did) : siteUrlToDidWeb(String(r.site_url)),
       displayName: String(r.display_name),
       handle: String(r.handle || ''),
-      avatarUrl: String(r.avatar_url || ''),
+      avatarUrl: resolveFriendAvatarUrl(String(r.avatar_url || ''), String(r.site_url)),
       bio: String(r.bio || ''),
       relationship: JSON.parse(String(r.relationship_json || '["friend"]')),
       visibility: (r.visibility === 'public' ? 'public' : 'private') as FriendVisibility,

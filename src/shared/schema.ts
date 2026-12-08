@@ -619,6 +619,10 @@ export const SharedItemSchema = z.object({
   listing: ItemListingSchema.optional().catch(undefined),
   /** Vouch details (posts only). */
   vouch: ItemVouchSchema.optional().catch(undefined),
+  /** Immutable URL slug for shareable post pages (`<id>-<title-slug>`, posts only). */
+  slug: z.string().optional(),
+  /** Relative URL of the post's shareable page (`posts/<slug>/`, posts only). */
+  pageUrl: z.string().optional(),
 });
 export type SharedItem = z.infer<typeof SharedItemSchema>;
 
@@ -1161,6 +1165,38 @@ export function slugifyAlbumTitle(title: string): string {
 
 export function albumPagePath(slug: string): string {
   return `albums/${slug}/index.html`;
+}
+
+/**
+ * Immutable URL slug for a shareable post page: `<id>-<title-slug>` (or `<id>` if untitled).
+ * Because `id` is already globally unique (`item-<8 hex>`), the slug is guaranteed unique and
+ * never needs to change if the post is later edited.
+ */
+export function buildPostSlug(id: string, title: string): string {
+  const safeId =
+    String(id || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '')
+      .replace(/^-+|-+$/g, '') || 'post';
+  const titleSlug = String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+  return titleSlug ? `${safeId}-${titleSlug}` : safeId;
+}
+
+export function postPagePath(slug: string): string {
+  return `posts/${slug}/index.html`;
+}
+
+export function postPageUrl(slug: string): string {
+  return `posts/${slug}/`;
+}
+
+export function buildPostAbsolutePageUrl(siteUrl: string, slug: string): string {
+  return `${normalizeSiteUrl(siteUrl)}/posts/${slug}/`;
 }
 
 /**

@@ -192,12 +192,15 @@ const SAFE_ROOT_STUDIO_FILES = new Set([
   'favicon.png',
   'favicon.ico',
   'ads.txt',
+  'sitemap.xml',
+  'robots.txt',
+  'feed.xml',
   'CNAME',
   '.nojekyll',
   '.well-known/did.json',
 ]);
 
-const SAFE_STUDIO_PREFIXES = ['api/', 'albums/', 'media/', 'assets/', ...STUDIO_OWNED_PREFIXES];
+const SAFE_STUDIO_PREFIXES = ['api/', 'albums/', 'posts/', 'media/', 'assets/', ...STUDIO_OWNED_PREFIXES];
 
 /**
  * Filters a list of relative paths down to only safe, Studio-owned site files.
@@ -431,6 +434,7 @@ export class SitePublisher {
     settings: PublishSettings,
     stagingDir: string
   ): Promise<PublishResult> {
+    await this.generator.prepareTextOgCards().catch(() => 0);
     const genResult = this.generator.generateToDirectory(stagingDir);
     const db = this.generator.database;
     const mode = settings.protocol === 'sftp' ? 'sftp' : 'ftp';
@@ -641,6 +645,7 @@ export class SitePublisher {
       };
     }
 
+    await this.generator.prepareTextOgCards().catch(() => 0);
     const genResult = this.generator.generateToDirectory(stagingDir);
 
     const customDomain = (settings.githubCustomDomain || '').trim();
@@ -1766,6 +1771,7 @@ export class SitePublisher {
     if (currentSiteUrl.toLowerCase() === `${base}/~${handle}`.toLowerCase()) {
       db.updateProfile({ siteUrl });
     }
+    await this.generator.prepareTextOgCards().catch(() => 0);
     const genResult = this.generator.generateToDirectory(stagingDir);
     const allStagedFiles = hashStagedFiles(stagingDir);
     // Community Relays serve static web assets + /.well-known/did.json only; skip Apache/GitHub-only
