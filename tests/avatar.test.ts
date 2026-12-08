@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vm from 'vm';
-import { AVATAR_PAGE_SCRIPT, friendAvatarSrc, localAvatarDataUri, safeAvatarUrl } from '../src/shared/avatar';
+import { AVATAR_PAGE_SCRIPT, friendAvatarSrc, localAvatarDataUri, resolveFriendAvatarUrl, safeAvatarUrl } from '../src/shared/avatar';
 import { StudioDatabase } from '../electron/db/database';
 import { StaticSiteGenerator } from '../electron/services/siteGenerator';
 
@@ -91,6 +91,40 @@ describe('Security Phase 6: avatars only from the friend’s own site', () => {
       expect(html).toContain('safeAvatarUrl(friend.avatarUrl, friend.siteUrl) || localAvatarDataUri(friend.siteUrl)');
       expect(html).toContain('function localAvatarDataUri(seed)');
       expect(html).not.toMatch(/dicebear/i);
+    } finally {
+      db.close();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Windows may still hold the database file
+      }
+    }
+  });
+
+  it('resolves relative friend media/profile avatar paths against subpath siteUrls so published friends show real avatars', () => {
+    const subpathSite = 'https://lnsCorey.github.io/webring-qe';
+    const resolved = resolveFriendAvatarUrl('media/profile/avatar-29fda7bda3251134b442.png', subpathSite);
+    expect(resolved).toBe('https://lnscorey.github.io/webring-qe/media/profile/avatar-29fda7bda3251134b442.png');
+    expect(safeAvatarUrl(resolved, subpathSite)).toBe(resolved);
+    // Unsafe / traversal / external URLs are not resolved
+    expect(resolveFriendAvatarUrl('media/../secret.png', subpathSite)).toBe('media/../secret.png');
+    expect(safeAvatarUrl(resolveFriendAvatarUrl('https://evil.example/a.png', subpathSite), subpathSite)).toBeNull();
+
+    // Database heals already-stored relative avatar_url rows when building connections.json
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webring-friend-avatar-rel-'));
+    const db = new StudioDatabase(dir, 'avatar-rel.sqlite');
+    try {
+      db.updateProfile({ siteUrl: 'https://lines2code.com/social', displayName: 'Corey', publishSettings: { publishFriendsList: true } });
+      db.addOrUpdateFriend({
+        siteUrl: subpathSite,
+        displayName: 'Marty the QE',
+        avatarUrl: 'media/profile/avatar-29fda7bda3251134b442.png',
+        visibility: 'public',
+      });
+      const bundle = db.buildSignedSiteBundle({ publish: true });
+      expect(bundle.connections.friends[0].avatarUrl).toBe(
+        'https://lnscorey.github.io/webring-qe/media/profile/avatar-29fda7bda3251134b442.png'
+      );
     } finally {
       db.close();
       try {

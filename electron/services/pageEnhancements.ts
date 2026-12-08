@@ -146,7 +146,14 @@ export function installPageEnhancements(ctx: any): { addItems: (items: any[]) =>
     if (!item) return false;
     current = null;
     dialog.setAttribute('aria-label', 'Post: ' + (item.title || ''));
-    dialog.innerHTML = '<div class="wr-post">' + bar(esc(ctx.profile.displayName)) + ctx.renderItem(item) + '</div>';
+    const baseSite = String(ctx.profile.siteUrl || '').replace(/\/+$/, '');
+    const postHref = item.type === 'post' && item.pageUrl ? String(item.pageUrl) : '';
+    const shareUrl = postHref && baseSite ? baseSite + '/' + postHref.replace(/^\/+/, '') : '';
+    const extra = postHref
+      ? (shareUrl ? '<button type="button" data-action="copy-share-link" data-url="' + esc(shareUrl) + '">Copy link</button>' : '') +
+        '<a href="' + safeUrl(postHref) + '" class="wr-bar-link">Full page ↗</a>'
+      : '';
+    dialog.innerHTML = '<div class="wr-post">' + bar(esc(ctx.profile.displayName), extra) + ctx.renderItem(item) + '</div>';
     setHash('post-' + encodeURIComponent(item.id));
     show();
     return true;

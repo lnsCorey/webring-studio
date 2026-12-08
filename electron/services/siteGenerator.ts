@@ -4,7 +4,8 @@ import * as crypto from 'crypto';
 import { StudioDatabase } from '../db/database';
 import { buildActivityPubActor, buildWebFingerDocument } from './activityPubBridge';
 import { MediaLibrary } from './mediaLibrary';
-import { makeFaviconImages } from './imagePipeline';
+import { makeFaviconImages, makeOgCoverImage, OG_CARD_HEIGHT, OG_CARD_WIDTH } from './imagePipeline';
+import { ensureCachedTextOgCard, textOgCardHash, TextOgCardInput } from './ogCardRenderer';
 import { markdownToPlainText, renderMarkdown } from '../../src/shared/markdown';
 import { stripAnnotationsFromMarkdown } from '../../src/shared/annotations';
 import { formatRelativeTime } from '../../src/shared/relativeTime';
@@ -17,9 +18,15 @@ import {
   DEFAULT_LAYOUT,
   isValidAdSlotId,
   isValidGa4MeasurementId,
+  isPlaceholderSiteUrl,
   normalizeAdSensePublisherId,
   ProfileThemeSchema,
+  SharedItem,
   albumPagePath,
+  buildPostAbsolutePageUrl,
+  buildPostSlug,
+  postPagePath,
+  postPageUrl,
   WebringHubDocument,
   WEBRING_SCHEMA_VERSION,
 } from '../../src/shared/schema';
@@ -252,8 +259,123 @@ export class StaticSiteGenerator {
       if (fs.existsSync(faviconIcoPath)) fs.rmSync(faviconIcoPath, { force: true });
     }
 
-    // 4. Write standalone index.html for the hosted Profile Website
-    const indexHtml = this.buildStandaloneProfileHtml(bundle, { faviconHash });
+    // 4. Resolve 1200x630 OG preview images (profile + public posts) and write standalone index.html
+    const ogImageByPostId = new Map<string, { url: string; width?: number; height?: number; alt: string }>();
+    const writtenOgFiles = new Set<string>();
+    const deriveLocalOgImage = (localMediaUrl: string): string | null => {
+      if (!this.mediaStoreDir || !localMediaUrl || !MediaLibrary.isLocalUrl(localMediaUrl)) return null;
+      const srcFile = new MediaLibrary(this.mediaStoreDir).resolveLocalUrl(localMediaUrl);
+      if (!srcFile || !fs.existsSync(srcFile)) return null;
+      try {
+        const raw = fs.readFileSync(srcFile);
+        const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12);
+        const relPath = `media/og/${hash}-${OG_CARD_WIDTH}x${OG_CARD_HEIGHT}.jpg`;
+        if (!writtenOgFiles.has(relPath)) {
+          const encoded = makeOgCoverImage(raw);
+          const dest = safeOutputPath(outputDir, relPath);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, encoded.buffer);
+          filesWritten.push(relPath);
+          writtenOgFiles.add(relPath);
+        }
+        return relPath;
+      } catch {
+        return null;
+      }
+    };
+
+    const profileFallbackOg =
+      deriveLocalOgImage(bundle.profile.bannerUrl || '') ||
+      deriveLocalOgImage(bundle.profile.avatarUrl || '') ||
+      (bundle.profile.bannerUrl && /^https?:\/\//i.test(bundle.profile.bannerUrl) ? bundle.profile.bannerUrl : '') ||
+      (bundle.profile.avatarUrl && /^https?:\/\//i.test(bundle.profile.avatarUrl) ? bundle.profile.avatarUrl : '');
+
+    // Collect every published public `post` (recent window + signed monthly archives)
+    const allPublishedPosts: SharedItem[] = [];
+    const seenPostIds = new Set<string>();
+    const collectPosts = (list: SharedItem[] | undefined) => {
+      for (const item of list || []) {
+        if (item.type !== 'post' || seenPostIds.has(item.id)) continue;
+        seenPostIds.add(item.id);
+        allPublishedPosts.push(item);
+      }
+    };
+    collectPosts(bundle.items.items);
+    for (const arch of bundle.archives || []) {
+      collectPosts(arch.doc.items);
+    }
+
+    const ogCacheDir = this.mediaStoreDir ? path.join(this.mediaStoreDir, 'og-cache') : '';
+    const siteHost = (() => {
+      try {
+        return new URL(bundle.profile.siteUrl || '').host;
+      } catch {
+        return '';
+      }
+    })();
+
+    for (const post of allPublishedPosts) {
+      let chosenUrl = '';
+      let is1200x630 = false;
+      if (post.mediaUrl) {
+        const derived = deriveLocalOgImage(post.mediaUrl);
+        if (derived) {
+          chosenUrl = derived;
+          is1200x630 = true;
+        } else if (/^https?:\/\//i.test(post.mediaUrl)) {
+          chosenUrl = post.mediaUrl;
+        }
+      }
+      if (!chosenUrl && ogCacheDir) {
+        const excerpt = markdownToPlainText(stripAnnotationsFromMarkdown(post.commentary || ''))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 200);
+        const cardInput: TextOgCardInput = {
+          title: post.title,
+          excerpt,
+          authorName: bundle.profile.displayName,
+          siteHost,
+          accentColor: bundle.profile.appearance?.accent,
+        };
+        const hash = textOgCardHash(cardInput);
+        const cachedFile = path.join(ogCacheDir, `${hash}.jpg`);
+        if (fs.existsSync(cachedFile)) {
+          const relPath = `media/og/card-${hash}-${OG_CARD_WIDTH}x${OG_CARD_HEIGHT}.jpg`;
+          if (!writtenOgFiles.has(relPath)) {
+            const dest = safeOutputPath(outputDir, relPath);
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.copyFileSync(cachedFile, dest);
+            filesWritten.push(relPath);
+            writtenOgFiles.add(relPath);
+          }
+          chosenUrl = relPath;
+          is1200x630 = true;
+        }
+      }
+      if (!chosenUrl && profileFallbackOg) {
+        chosenUrl = profileFallbackOg;
+        is1200x630 = profileFallbackOg.startsWith('media/og/');
+      }
+      if (chosenUrl) {
+        ogImageByPostId.set(post.id, {
+          url: chosenUrl,
+          ...(is1200x630 ? { width: OG_CARD_WIDTH, height: OG_CARD_HEIGHT } : {}),
+          alt: `${post.title} — ${bundle.profile.displayName}`,
+        });
+      }
+    }
+
+    const indexHtml = this.buildStandaloneProfileHtml(bundle, {
+      faviconHash,
+      profileOgImage: profileFallbackOg
+        ? {
+            url: profileFallbackOg,
+            ...(profileFallbackOg.startsWith('media/og/') ? { width: OG_CARD_WIDTH, height: OG_CARD_HEIGHT } : {}),
+            alt: bundle.profile.displayName,
+          }
+        : undefined,
+    });
 
     fs.writeFileSync(path.join(outputDir, 'index.html'), indexHtml, 'utf8');
     filesWritten.push('index.html');
@@ -267,6 +389,37 @@ export class StaticSiteGenerator {
       fs.writeFileSync(fullPath, this.buildStandaloneProfileHtml(bundle, { albumId: album.id, faviconHash }), 'utf8');
       filesWritten.push(relPath);
     }
+
+    // 4c. A shareable page for each published public `post` (posts/<id>-<title-slug>/index.html)
+    for (const post of allPublishedPosts) {
+      const slug = post.slug || buildPostSlug(post.id, post.title);
+      const relPath = postPagePath(slug);
+      const fullPath = safeOutputPath(outputDir, relPath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(
+        fullPath,
+        this.buildStandaloneProfileHtml(bundle, {
+          postItem: post,
+          postOgImage: ogImageByPostId.get(post.id),
+          faviconHash,
+        }),
+        'utf8'
+      );
+      filesWritten.push(relPath);
+    }
+
+    // 4d. Discovery companions: sitemap.xml, robots.txt, and feed.xml (Atom 1.0)
+    const sitemapPath = safeOutputPath(outputDir, 'sitemap.xml');
+    fs.writeFileSync(sitemapPath, this.buildSitemapXml(bundle, allPublishedPosts), 'utf8');
+    filesWritten.push('sitemap.xml');
+
+    const robotsPath = safeOutputPath(outputDir, 'robots.txt');
+    fs.writeFileSync(robotsPath, this.buildRobotsTxt(bundle), 'utf8');
+    filesWritten.push('robots.txt');
+
+    const feedPath = safeOutputPath(outputDir, 'feed.xml');
+    fs.writeFileSync(feedPath, this.buildAtomFeedXml(bundle, allPublishedPosts.slice(0, 50)), 'utf8');
+    filesWritten.push('feed.xml');
 
     // 5. Write .nojekyll so GitHub Pages serves /.well-known/did.json without ignoring dot-folders
     fs.writeFileSync(path.join(outputDir, '.nojekyll'), '', 'utf8');
@@ -393,7 +546,9 @@ export class StaticSiteGenerator {
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 180);
-        lines.push(`- [${post.title}](${post.canonicalUrl}) (${date})${tagStr}${summary ? `: ${summary}` : ''}`);
+        const slug = post.slug || buildPostSlug(post.id, post.title);
+        const postHref = buildPostAbsolutePageUrl(p.siteUrl || '', slug);
+        lines.push(`- [${post.title}](${postHref}) (${date})${tagStr}${summary ? `: ${summary}` : ''}`);
       }
       lines.push('');
     }
@@ -467,13 +622,160 @@ export class StaticSiteGenerator {
     return `\n  <div class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 mt-4 space-y-2">${bars.join('')}</div>`;
   }
 
+  /**
+   * Optional GUI pre-pass: renders 1200x630 JPEG Open Graph cards for text-only posts into
+   * `mediaStoreDir/og-cache/` using Electron's offscreen BrowserWindow. Safe no-op when headless.
+   */
+  public async prepareTextOgCards(): Promise<number> {
+    if (!this.mediaStoreDir) return 0;
+    const bundle = this.db.buildSignedSiteBundle({ publish: true });
+    const ogCacheDir = path.join(this.mediaStoreDir, 'og-cache');
+    const siteHost = (() => {
+      try {
+        return new URL(bundle.profile.siteUrl || '').host;
+      } catch {
+        return '';
+      }
+    })();
+    const posts: SharedItem[] = [];
+    const seen = new Set<string>();
+    const add = (list?: SharedItem[]) => {
+      for (const item of list || []) {
+        if (item.type !== 'post' || item.mediaUrl || seen.has(item.id)) continue;
+        seen.add(item.id);
+        posts.push(item);
+      }
+    };
+    add(bundle.items.items);
+    for (const arch of bundle.archives || []) add(arch.doc.items);
+    let rendered = 0;
+    for (const post of posts) {
+      const excerpt = markdownToPlainText(stripAnnotationsFromMarkdown(post.commentary || ''))
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      const out = await ensureCachedTextOgCard(ogCacheDir, {
+        title: post.title,
+        excerpt,
+        authorName: bundle.profile.displayName,
+        siteHost,
+        accentColor: bundle.profile.appearance?.accent,
+      });
+      if (out) rendered += 1;
+    }
+    return rendered;
+  }
+
+  private escapeXml(value: string): string {
+    return String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  private buildSitemapXml(bundle: CompleteSiteBundle, posts: SharedItem[]): string {
+    const base = String(bundle.profile.siteUrl || '').replace(/\/+$/, '');
+    const entries: Array<{ loc: string; lastmod?: string }> = [
+      { loc: `${base}/`, lastmod: bundle.profile.updatedAt || bundle.manifest.updatedAt },
+    ];
+    for (const album of bundle.albums.albums) {
+      if (!album.slug) continue;
+      entries.push({
+        loc: `${base}/${albumPagePath(album.slug).replace(/index\.html$/, '')}`,
+        lastmod: album.updatedAt || album.createdAt,
+      });
+    }
+    for (const post of posts) {
+      const slug = post.slug || buildPostSlug(post.id, post.title);
+      entries.push({
+        loc: buildPostAbsolutePageUrl(base, slug),
+        lastmod: post.updatedAt || post.createdAt,
+      });
+    }
+    const urls = entries
+      .map(
+        (e) =>
+          `  <url>\n    <loc>${this.escapeXml(e.loc)}</loc>${
+            e.lastmod ? `\n    <lastmod>${this.escapeXml(e.lastmod)}</lastmod>` : ''
+          }\n  </url>`
+      )
+      .join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+  }
+
+  private buildRobotsTxt(bundle: CompleteSiteBundle): string {
+    const base = String(bundle.profile.siteUrl || '').replace(/\/+$/, '');
+    const lines = ['User-agent: *', 'Allow: /'];
+    if (base && !isPlaceholderSiteUrl(base)) {
+      lines.push(`Sitemap: ${base}/sitemap.xml`);
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  private buildAtomFeedXml(bundle: CompleteSiteBundle, posts: SharedItem[]): string {
+    const base = String(bundle.profile.siteUrl || '').replace(/\/+$/, '');
+    const updated = posts[0]?.updatedAt || posts[0]?.createdAt || bundle.profile.updatedAt || new Date().toISOString();
+    const subtitle = markdownToPlainText(bundle.profile.tagline || bundle.profile.bio || '').slice(0, 200);
+    const entries = posts
+      .map((post) => {
+        const slug = post.slug || buildPostSlug(post.id, post.title);
+        const link = buildPostAbsolutePageUrl(base, slug);
+        const summary = markdownToPlainText(stripAnnotationsFromMarkdown(post.commentary || ''))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 400);
+        const postUpdated = post.updatedAt || post.createdAt;
+        return [
+          '  <entry>',
+          `    <id>${this.escapeXml(post.canonicalUrl)}</id>`,
+          `    <title>${this.escapeXml(post.title)}</title>`,
+          `    <link rel="alternate" type="text/html" href="${this.escapeXml(link)}" />`,
+          `    <published>${this.escapeXml(post.createdAt)}</published>`,
+          `    <updated>${this.escapeXml(postUpdated)}</updated>`,
+          summary ? `    <summary>${this.escapeXml(summary)}</summary>` : '',
+          '  </entry>',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      })
+      .join('\n');
+
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<feed xmlns="http://www.w3.org/2005/Atom">',
+      `  <id>${this.escapeXml(`${base}/`)}</id>`,
+      `  <title>${this.escapeXml(bundle.profile.displayName)}</title>`,
+      subtitle ? `  <subtitle>${this.escapeXml(subtitle)}</subtitle>` : '',
+      `  <updated>${this.escapeXml(updated)}</updated>`,
+      `  <link rel="alternate" type="text/html" href="${this.escapeXml(`${base}/`)}" />`,
+      `  <link rel="self" type="application/atom+xml" href="${this.escapeXml(`${base}/feed.xml`)}" />`,
+      `  <author><name>${this.escapeXml(bundle.profile.displayName)}</name></author>`,
+      entries,
+      '</feed>',
+      '',
+    ]
+      .filter((line) => line !== '')
+      .join('\n');
+  }
+
   public buildStandaloneProfileHtml(
     bundle: CompleteSiteBundle,
-    options: { preview?: boolean; albumId?: string; faviconHash?: string } = {}
+    options: {
+      preview?: boolean;
+      albumId?: string;
+      postItem?: SharedItem;
+      postOgImage?: { url: string; width?: number; height?: number; alt: string };
+      profileOgImage?: { url: string; width?: number; height?: number; alt: string };
+      faviconHash?: string;
+    } = {}
   ): string {
     const preview = options.preview === true;
     const album = options.albumId ? bundle.albums.albums.find((a) => a.id === options.albumId) : undefined;
     const albumId = album ? album.id : '';
+    const postItem = !album ? options.postItem : undefined;
+    const postId = postItem ? postItem.id : '';
     const markdownSource = renderMarkdown.toString();
     const templateSource = renderTemplatePage.toString();
     const plainTextSource = markdownToPlainText.toString();
@@ -481,10 +783,24 @@ export class StaticSiteGenerator {
     // Archives aren't embedded in the published page (it fetches them); the preview, which can't
     // fetch, gets them embedded so "Older posts" works there too
     const { archives = [], ...fullBundle } = bundle;
-    // An album's page carries only that album: no posts, and no other albums
+    // An album's page carries only that album; a post's page carries only that post + comments targeting it
     const pageBundle = album
       ? { ...fullBundle, items: { ...fullBundle.items, items: [] }, albums: { ...fullBundle.albums, albums: [album] } }
-      : fullBundle;
+      : postItem
+        ? {
+            ...fullBundle,
+            items: {
+              ...fullBundle.items,
+              items: [
+                postItem,
+                ...(fullBundle.items.items || []).filter(
+                  (i) => i.id !== postItem.id && i.type === 'comment' && i.targetUrl === postItem.canonicalUrl
+                ),
+              ],
+            },
+            albums: { ...fullBundle.albums, albums: [] },
+          }
+        : fullBundle;
     const archivesJson = preview ? embedJson(Object.fromEntries(archives.map((a) => ['/' + a.path, a.doc]))) : '';
     // Interactive extras are on unless turned off in Site Design; when off they aren't embedded
     const enhancementsSource = appearance.interactions === 'off' ? 'null' : installPageEnhancements.toString();
@@ -543,24 +859,112 @@ export class StaticSiteGenerator {
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${adsPubId}" crossorigin="anonymous"></script>`
       : '';
 
-    let albumHead = '';
+    const siteUrl = String(bundle.profile.siteUrl || '').replace(/\/+$/, '');
+    const absolute = (u: string) => (/^https?:\/\//i.test(u) ? u : `${siteUrl}/${u.replace(/^(\.\/|\/)+/, '')}`);
+    const og = (property: string, content: string) => `\n  <meta property="${property}" content="${this.escapeHtml(content)}" />`;
+    const metaName = (name: string, content: string) => `\n  <meta name="${name}" content="${this.escapeHtml(content)}" />`;
+
+    let socialHead = '';
+    let postNoscriptFallback = '';
     if (album) {
-      const siteUrl = String(bundle.profile.siteUrl || '').replace(/\/+$/, '');
       const cover = album.coverUrl || (album.photos?.[0] ? album.photos[0].thumbUrl || album.photos[0].url : '');
-      const absolute = (u: string) => (/^https?:\/\//i.test(u) ? u : `${siteUrl}/${u.replace(/^(\.\/|\/)+/, '')}`);
       const description = markdownToPlainText(album.description || '').slice(0, 200);
-      const og = (property: string, content: string) => `\n  <meta property="${property}" content="${this.escapeHtml(content)}" />`;
-      albumHead =
+      const albumUrl = absolute(album.pageUrl || albumPagePath(album.slug || '').replace(/index\.html$/, ''));
+      socialHead =
         '\n  <base href="../../">' +
+        `\n  <link rel="canonical" href="${this.escapeHtml(albumUrl)}" />` +
+        og('og:type', 'website') +
+        og('og:site_name', bundle.profile.displayName) +
         og('og:title', `${album.title} · ${bundle.profile.displayName}`) +
         og('og:description', description) +
         (cover ? og('og:image', absolute(cover)) : '') +
-        og('og:url', absolute(album.pageUrl || albumPagePath(album.slug || '').replace(/index\.html$/, ''))) +
-        '\n  <meta name="twitter:card" content="summary_large_image" />';
+        og('og:url', albumUrl) +
+        metaName('twitter:card', 'summary_large_image');
+    } else if (postItem) {
+      const slug = postItem.slug || buildPostSlug(postItem.id, postItem.title);
+      const postUrl = absolute(postPageUrl(slug));
+      const cleanBody = markdownToPlainText(stripAnnotationsFromMarkdown(postItem.commentary || ''))
+        .replace(/\s+/g, ' ')
+        .trim();
+      const description = (cleanBody || bundle.profile.tagline || `A post by ${bundle.profile.displayName}`).slice(0, 200);
+      const ogImg = options.postOgImage;
+      const absImg = ogImg?.url ? absolute(ogImg.url) : '';
+      const twitterCard = absImg ? 'summary_large_image' : 'summary';
+      const jsonLd = embedJson({
+        '@context': 'https://schema.org',
+        '@type': 'SocialMediaPosting',
+        headline: postItem.title,
+        description,
+        datePublished: postItem.createdAt,
+        ...(postItem.updatedAt ? { dateModified: postItem.updatedAt } : {}),
+        url: postUrl,
+        ...(absImg ? { image: absImg } : {}),
+        author: {
+          '@type': 'Person',
+          name: bundle.profile.displayName,
+          url: `${siteUrl}/`,
+        },
+      });
+      socialHead =
+        '\n  <base href="../../">' +
+        `\n  <link rel="canonical" href="${this.escapeHtml(postUrl)}" />` +
+        metaName('description', description) +
+        og('og:type', 'article') +
+        og('og:site_name', bundle.profile.displayName) +
+        og('og:title', `${postItem.title} · ${bundle.profile.displayName}`) +
+        og('og:description', description) +
+        og('og:url', postUrl) +
+        og('article:published_time', postItem.createdAt) +
+        (postItem.updatedAt ? og('article:modified_time', postItem.updatedAt) : '') +
+        og('article:author', bundle.profile.displayName) +
+        (postItem.tags || []).slice(0, 6).map((t) => og('article:tag', t)).join('') +
+        (absImg
+          ? og('og:image', absImg) +
+            (ogImg?.width ? og('og:image:width', String(ogImg.width)) : '') +
+            (ogImg?.height ? og('og:image:height', String(ogImg.height)) : '') +
+            (ogImg?.alt ? og('og:image:alt', ogImg.alt) : '')
+          : '') +
+        metaName('twitter:card', twitterCard) +
+        metaName('twitter:title', `${postItem.title} · ${bundle.profile.displayName}`) +
+        metaName('twitter:description', description) +
+        (absImg ? metaName('twitter:image', absImg) : '') +
+        `\n  <script type="application/ld+json">${jsonLd}</script>`;
+
+      // Server-rendered fallback inside #profile-root so crawlers & no-JS readers see real semantic HTML
+      postNoscriptFallback = `<article class="card-surface rounded-2xl p-6 max-w-3xl mx-auto"><h1>${this.escapeHtml(postItem.title)}</h1><p>${this.escapeHtml(bundle.profile.displayName)}</p>${absImg ? `<img src="${this.escapeHtml(absImg)}" alt="${this.escapeHtml(postItem.title)}" />` : ''}${cleanBody ? `<p>${this.escapeHtml(cleanBody)}</p>` : ''}</article>`;
+    } else {
+      // Profile homepage Open Graph + Twitter Card + canonical
+      const profileUrl = `${siteUrl}/`;
+      const description = markdownToPlainText(bundle.profile.tagline || bundle.profile.bio || `${bundle.profile.displayName}'s federated profile & webring`)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      const profImg = options.profileOgImage;
+      const absImg = profImg?.url ? absolute(profImg.url) : '';
+      socialHead =
+        `\n  <link rel="canonical" href="${this.escapeHtml(profileUrl)}" />` +
+        metaName('description', description) +
+        og('og:type', 'profile') +
+        og('og:site_name', bundle.profile.displayName) +
+        og('og:title', `${bundle.profile.displayName} — Federated Profile & Webring`) +
+        og('og:description', description) +
+        og('og:url', profileUrl) +
+        (absImg
+          ? og('og:image', absImg) +
+            (profImg?.width ? og('og:image:width', String(profImg.width)) : '') +
+            (profImg?.height ? og('og:image:height', String(profImg.height)) : '') +
+            (profImg?.alt ? og('og:image:alt', profImg.alt) : '')
+          : '') +
+        metaName('twitter:card', absImg ? 'summary_large_image' : 'summary') +
+        metaName('twitter:title', `${bundle.profile.displayName} — Federated Profile & Webring`) +
+        metaName('twitter:description', description) +
+        (absImg ? metaName('twitter:image', absImg) : '');
     }
     const pageTitle = album
       ? `${album.title} · ${bundle.profile.displayName}`
-      : `${bundle.profile.displayName} — Federated Profile & Webring`;
+      : postItem
+        ? `${postItem.title} · ${bundle.profile.displayName}`
+        : `${bundle.profile.displayName} — Federated Profile & Webring`;
 
     const commentProvider = bundle.profile.commentConfig?.provider;
     const hasGiscus = commentProvider === 'giscus' && Boolean(bundle.profile.commentConfig?.giscusRepo);
@@ -597,10 +1001,11 @@ export class StaticSiteGenerator {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' ${INLINE_SCRIPT_HASHES}${commentHost}${scriptSrcExtras ? ' ' + scriptSrcExtras : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:${preview ? ' studio-media:' : ''};${frameSrcClause} connect-src 'self' https: http:;" />
-  <title>${this.escapeHtml(pageTitle)}</title>${albumHead}${faviconHead}${preview ? '\n  <base href="studio-media://local/" />' : ''}
+  <title>${this.escapeHtml(pageTitle)}</title>${socialHead}${faviconHead}${preview ? '\n  <base href="studio-media://local/" />' : ''}
   <link rel="alternate" type="application/json" title="Webring Manifest" href="./api/manifest.json" />
+  <link rel="alternate" type="application/atom+xml" title="${this.escapeHtml(bundle.profile.displayName)} — Posts" href="./feed.xml" />
   <link rel="me" href="${this.escapeHtml(bundle.profile.siteUrl)}" />${analyticsHeadSnippet}${adsHeadSnippet}
-  <script>window.__WEBRING_BUNDLE__ = ${safeJson};${albumId ? `\n  window.__WEBRING_ALBUM_ID__ = ${embedJson(albumId)};` : ''}${archivesJson ? `\n  window.__WEBRING_ARCHIVES__ = ${archivesJson};` : ''}</script>
+  <script>window.__WEBRING_BUNDLE__ = ${safeJson};${albumId ? `\n  window.__WEBRING_ALBUM_ID__ = ${embedJson(albumId)};` : ''}${postId ? `\n  window.__WEBRING_POST_ID__ = ${embedJson(postId)};` : ''}${archivesJson ? `\n  window.__WEBRING_ARCHIVES__ = ${archivesJson};` : ''}</script>
   <style>${compiledSiteCss}</style>
   <style>
     body.theme-neo-webring { background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
@@ -675,7 +1080,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
   </style>
 </head>
 <body class="${templateBodyClasses(bundle.profile.theme)} min-h-screen antialiased pb-20"${this.appearanceAttributes(appearance)}>
-  <div id="profile-root" class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6"></div>${albumId ? '' : this.renderCommunityBarsHtml(bundle.profile.did)}
+  <div id="profile-root" class="max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6">${postNoscriptFallback}</div>${albumId || postId ? '' : this.renderCommunityBarsHtml(bundle.profile.did)}
 
   <script>
     (async function() {
@@ -1278,6 +1683,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
           : 'bg-sky-500/20 text-sky-300';
         const endorsements = getEndorsementsFor(item.canonicalUrl).filter(e => e.type !== 'comment');
         const isSelfPost = item.type === 'post' && (!item.targetUrl || item.targetUrl === item.canonicalUrl);
+        const postHref = item.type === 'post' && item.pageUrl ? item.pageUrl : '';
         const liveContainerId = 'live-comments-' + esc(item.id);
         const hasLiveProvider = Boolean(profile.commentConfig && (profile.commentConfig.provider === 'giscus' || profile.commentConfig.provider === 'utterances') && profile.commentConfig.giscusRepo);
 
@@ -1288,9 +1694,9 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
                 <span class="text-xs uppercase tracking-wider font-bold px-2.5 py-0.5 rounded-full \${badgeColor}">\${esc(postLabel(item))}</span>
                 <span class="text-xs opacity-60">\${relTimeTag(item.createdAt)}\${item.createdAt && item.category ? ' · ' : ''}\${esc(item.category)} \${item.rating && item.type !== 'post' && item.type !== 'comment' ? '• ' + '★'.repeat(Math.min(5, Math.max(1, Number(item.rating) || 5))) : ''}\${editedNote(item)}</span>
               </div>
-              \${item.mediaUrl ? \`<img src="\${safeUrl(item.mediaUrl)}" class="w-full \${item.type === 'post' ? 'max-h-80' : 'h-40'} object-cover rounded-lg mb-3" />\` : ''}
+              \${item.mediaUrl ? \`<img src="\${safeUrl(item.mediaUrl)}" alt="\${esc(item.title)}" class="w-full \${item.type === 'post' ? 'max-h-80' : 'h-40'} object-cover rounded-lg mb-3" />\` : ''}
               \${titleIsOpeningHeading(item) ? '' : \`<h4 class="font-bold text-base mb-1">
-                \${isSelfPost ? \`<span>\${esc(item.title)}</span>\` : \`<a href="\${safeUrl(item.targetUrl)}" target="_blank" rel="noopener noreferrer" class="hover:underline">\${esc(item.title)} ↗</a>\`}
+                \${isSelfPost ? (postHref ? \`<a href="\${safeUrl(postHref)}" data-post-link="\${esc(item.id)}" class="hover:underline">\${esc(item.title)}</a>\` : \`<span>\${esc(item.title)}</span>\`) : \`<a href="\${safeUrl(item.targetUrl)}" target="_blank" rel="noopener noreferrer" class="hover:underline">\${esc(item.title)} ↗</a>\`}
               </h4>\`}
               \${item.targetAuthorName ? \`<p class="text-xs opacity-70 mb-2">\${item.type === 'comment' ? 'Replying to' : 'Source'}: <a href="\${safeUrl(item.targetAuthorUrl || item.targetUrl)}" target="_blank" rel="noopener noreferrer" class="underline">\${esc(item.targetAuthorName)}</a></p>\` : ''}
               \${eventBlock(item)}
@@ -1309,6 +1715,7 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
             </div>
             <div class="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="flex items-center gap-3">
+                \${postHref ? \`<a href="\${safeUrl(postHref)}" data-post-link="\${esc(item.id)}" class="opacity-70 hover:opacity-100 font-medium">Permalink</a>\` : ''}
                 <a href="\${safeUrl(item.canonicalUrl)}" class="opacity-60 hover:opacity-100">Schema URI</a>
                 <button type="button" data-open-post="\${esc(item.id)}" class="opacity-70 hover:opacity-100 font-medium" aria-label="Open post">⤢ Open</button>
               </span>
@@ -1400,6 +1807,21 @@ ${AVATAR_PAGE_SCRIPT}
           loadHubThreadForItem(button.getAttribute('data-item-id'), button.getAttribute('data-canonical'), button);
         } else if (action === 'guestbook') {
           window.openGuestbook();
+        } else if (action === 'copy-share-link') {
+          const url = button.getAttribute('data-url') || window.location.href;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function() {
+              const prev = button.textContent;
+              button.textContent = '✓ Copied';
+              setTimeout(function() { button.textContent = prev; }, 1800);
+            }).catch(function() {});
+          }
+        } else if (action === 'native-share') {
+          const url = button.getAttribute('data-url') || window.location.href;
+          const title = button.getAttribute('data-title') || document.title;
+          if (navigator.share) {
+            navigator.share({ title: title, url: url }).catch(function() {});
+          }
         }
       });
 
@@ -1534,8 +1956,83 @@ ${AVATAR_PAGE_SCRIPT}
         }, 60000);
       }
 
+      // A post's own shareable page: full article, social share bar, and subtle Webring Studio footer
+      function renderPostPage(item) {
+        const back = '<a href="./" class="text-sm underline opacity-80 hover:opacity-100">← Back to ' + esc(profile.displayName) + '\\'s page</a>';
+        if (!item) return '<div class="mb-8">' + back + '</div>' + emptyNote('This post is no longer available.');
+        const baseSite = String(profile.siteUrl || '').replace(/\\/+$/, '');
+        const shareUrl = item.pageUrl && baseSite ? (baseSite + '/' + item.pageUrl.replace(/^\\/+/, '')) : window.location.href;
+        const shareText = item.title + ' — ' + profile.displayName;
+        const encUrl = encodeURIComponent(shareUrl);
+        const encText = encodeURIComponent(shareText);
+        const encCombined = encodeURIComponent(shareText + ' ' + shareUrl);
+        const endorsements = getEndorsementsFor(item.canonicalUrl).filter(e => e.type !== 'comment');
+        const liveContainerId = 'live-comments-' + esc(item.id);
+        const hasLiveProvider = Boolean(profile.commentConfig && (profile.commentConfig.provider === 'giscus' || profile.commentConfig.provider === 'utterances') && profile.commentConfig.giscusRepo);
+        const rawHandle = String(profile.handle || '').trim();
+        const handleStr = rawHandle ? (rawHandle.startsWith('@') ? rawHandle : '@' + rawHandle) : '';
+        const nativeShareBtn = (typeof navigator !== 'undefined' && typeof navigator.share === 'function')
+          ? '<button type="button" data-action="native-share" data-url="' + esc(shareUrl) + '" data-title="' + esc(shareText) + '" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-medium">Share…</button>'
+          : '';
+        const shareBar =
+          '<div class="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<span class="opacity-70 font-semibold">Share:</span>' +
+              '<button type="button" data-action="copy-share-link" data-url="' + esc(shareUrl) + '" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30 font-medium">Copy link</button>' +
+              nativeShareBtn +
+              '<a href="https://bsky.app/intent/compose?text=' + encCombined + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15">Bluesky</a>' +
+              '<a href="https://mastodonshare.com/?text=' + encText + '&url=' + encUrl + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15">Mastodon</a>' +
+              '<a href="https://x.com/intent/post?text=' + encText + '&url=' + encUrl + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15">X</a>' +
+              '<a href="https://www.facebook.com/sharer/sharer.php?u=' + encUrl + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15">Facebook</a>' +
+              '<a href="https://www.linkedin.com/sharing/share-offsite/?url=' + encUrl + '" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15">LinkedIn</a>' +
+            '</div>' +
+            '<div class="flex flex-wrap gap-2">' +
+              '<a href="' + buildDeepLink('like', item.canonicalUrl, item.title, item.mediaUrl, item.category) + '" class="px-2.5 py-1 rounded bg-pink-500/20 text-pink-300 hover:bg-pink-500/30 font-medium">♥ Like</a>' +
+              '<a href="' + buildDeepLink('comment', item.canonicalUrl, item.title, item.mediaUrl, 'comment') + '" class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 font-medium">💬 Comment</a>' +
+              '<a href="' + buildDeepLink('share', item.canonicalUrl, item.title, item.mediaUrl, item.category) + '" class="accent-soft px-2.5 py-1 rounded bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 font-medium">↻ Re-Share</a>' +
+              (hasLiveProvider ? '<button type="button" data-container="' + liveContainerId + '" data-canonical="' + esc(item.canonicalUrl) + '" data-action="live-thread" class="px-2.5 py-1 rounded bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 font-medium">💬 Live Thread</button>' : '') +
+            '</div>' +
+          '</div>';
+        const ctaFooter =
+          '<footer class="mt-8 pt-4 border-t border-white/10 text-center text-xs opacity-75">' +
+            'Shared from <a href="./" class="underline hover:opacity-100">' + esc(profile.displayName) + '\\'s Webring</a>: ' +
+            '<a href="https://studio.lines2code.com" target="_blank" rel="noopener noreferrer" class="underline font-semibold hover:opacity-100">Get Webring Studio</a>' +
+          '</footer>';
+        return '<div class="max-w-3xl mx-auto">' +
+          '<nav aria-label="Breadcrumb" class="mb-5 flex items-center justify-between gap-4">' +
+            back +
+            '<a href="' + buildDeepLink('friend', profile.siteUrl, profile.displayName, profile.avatarUrl) + '" class="accent-solid px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs">+ Add to Friend Ring</a>' +
+          '</nav>' +
+          '<article class="card-surface rounded-2xl p-6 sm:p-8 shadow-xl">' +
+            '<header class="flex items-center gap-3 pb-4 mb-5 border-b border-white/10">' +
+              (profile.avatarUrl ? '<a href="./"><img src="' + safeUrl(profile.avatarUrl) + '" alt="' + esc(profile.displayName) + '" class="profile-avatar w-11 h-11 rounded-xl object-cover border border-white/20 shrink-0" /></a>' : '') +
+              '<div class="min-w-0">' +
+                '<div class="flex flex-wrap items-center gap-2">' +
+                  '<a href="./" class="font-bold text-sm hover:underline">' + esc(profile.displayName) + '</a>' +
+                  (handleStr ? '<span class="text-xs opacity-70">' + esc(handleStr) + '</span>' : '') +
+                '</div>' +
+                '<div class="text-xs opacity-65">' + relTimeTag(item.createdAt) + (item.category ? ' · ' + esc(item.category) : '') + editedNote(item) + '</div>' +
+              '</div>' +
+            '</header>' +
+            '<h1 class="text-2xl sm:text-3xl font-extrabold mb-4">' + esc(item.title) + '</h1>' +
+            (item.mediaUrl ? '<figure class="mb-5"><img src="' + safeUrl(item.mediaUrl) + '" alt="' + esc(item.title) + '" class="w-full max-h-[32rem] object-cover rounded-xl" /></figure>' : '') +
+            eventBlock(item) +
+            vouchBlock(item) +
+            (item.commentary ? '<div class="prose-block post-body text-base leading-relaxed opacity-95 mb-5">' + renderMarkdown(item.commentary) + '</div>' : '') +
+            ((item.tags || []).length ? '<div class="flex flex-wrap gap-1.5 mb-4">' + (item.tags || []).map(t => '<span class="text-xs px-2.5 py-0.5 rounded bg-white/5 opacity-80">#' + esc(t) + '</span>').join('') + '</div>' : '') +
+            (endorsements.length > 0 ? '<div class="text-xs opacity-85 bg-emerald-500/10 border border-emerald-500/20 rounded px-3 py-2 mb-4">↻ Endorsed by ' + endorsements.map(e => esc(e.authorName)).join(', ') + '</div>' : '') +
+            renderThreadSection(item, true) +
+            '<div id="' + liveContainerId + '" class="hidden mt-3 mb-3 p-3 rounded-xl bg-black/30 border border-indigo-500/30"></div>' +
+            shareBar +
+          '</article>' +
+          ctaFooter +
+        '</div>';
+      }
+
       if (window.__WEBRING_ALBUM_ID__) {
         root.innerHTML = renderAlbumPage(allAlbums.find(a => a.id === window.__WEBRING_ALBUM_ID__));
+      } else if (window.__WEBRING_POST_ID__) {
+        root.innerHTML = renderPostPage(allItems.find(i => i.id === window.__WEBRING_POST_ID__));
       } else if (template.shell !== 'stack') {
         root.innerHTML = renderTemplatePage({
           shell: template.shell, profile, albums: allAlbums, items: allItems, friends: allFriends,

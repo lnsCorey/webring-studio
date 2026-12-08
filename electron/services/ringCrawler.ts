@@ -5,6 +5,7 @@ import * as http from 'http';
 import * as https from 'https';
 import * as net from 'net';
 import * as zlib from 'zlib';
+import { resolveFriendAvatarUrl } from '../../src/shared/avatar';
 import { StudioDatabase } from '../db/database';
 import {
   albumIsPosted,
@@ -701,12 +702,13 @@ export class RingCrawler {
       // Update friend profile metadata only when both manifest and profile verify and are not rolled back.
       // On key change, rollback, or unverified fetch, update only keyStatus and lastCrawledAt.
       const crawledAt = new Date().toISOString();
+      const resolvedFriendAvatarUrl = resolveFriendAvatarUrl(profile.avatarUrl, normalizedFriendUrl);
       if (isManifestVerified && isProfileVerified && isManifestFresh && isProfileFresh) {
         this.db.addOrUpdateFriend({
           siteUrl: normalizedFriendUrl,
           displayName: profile.displayName,
           handle: profile.handle,
-          avatarUrl: profile.avatarUrl,
+          avatarUrl: resolvedFriendAvatarUrl,
           bio: profile.bio,
           did: profile.did,
           pinnedPublicKeyPem: pinnedKeyToSave || undefined,
@@ -881,7 +883,7 @@ export class RingCrawler {
               this.db.upsertNetworkFeedEntry({
                 friendSiteUrl: normalizedFriendUrl,
                 friendName: profile.displayName,
-                friendAvatarUrl: profile.avatarUrl,
+                friendAvatarUrl: resolvedFriendAvatarUrl,
                 friendDid: profile.did,
                 entryType: 'photo',
                 title: photo.caption || `${album.title} Photo`,
@@ -912,7 +914,7 @@ export class RingCrawler {
             this.db.upsertNetworkFeedEntry({
               friendSiteUrl: normalizedFriendUrl,
               friendName: profile.displayName,
-              friendAvatarUrl: profile.avatarUrl,
+              friendAvatarUrl: resolvedFriendAvatarUrl,
               friendDid: profile.did,
               entryType: 'album',
               title: album.title,
@@ -975,14 +977,14 @@ export class RingCrawler {
             if (inWindow(item.createdAt)) this.db.upsertNetworkFeedEntry({
               friendSiteUrl: normalizedFriendUrl,
               friendName: profile.displayName,
-              friendAvatarUrl: profile.avatarUrl,
+              friendAvatarUrl: resolvedFriendAvatarUrl,
               friendDid: profile.did,
               entryType: item.type,
               title: item.title,
               canonicalUrl: item.canonicalUrl,
               targetUrl: item.targetUrl,
               commentary: item.commentary,
-              mediaUrl: item.mediaUrl,
+              mediaUrl: resolveFriendAvatarUrl(item.mediaUrl, normalizedFriendUrl),
               tags: item.tags,
               createdAt: item.createdAt,
               verifiedSignature: itemVerified,
@@ -996,7 +998,7 @@ export class RingCrawler {
                 targetCanonicalUrl: item.targetUrl,
                 authorSiteUrl: normalizedFriendUrl,
                 authorName: profile.displayName,
-                authorAvatarUrl: profile.avatarUrl,
+                authorAvatarUrl: resolvedFriendAvatarUrl,
                 type: item.type,
                 commentary: item.commentary,
                 sourceItemUrl: item.canonicalUrl,

@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ImagePlus, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
-import { EndorsementItem, FriendConnection, SharedItem, SharedItemType } from '../shared/schema';
+import { Check, ImagePlus, Link2, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  buildPostAbsolutePageUrl,
+  buildPostSlug,
+  EndorsementItem,
+  FriendConnection,
+  isPlaceholderSiteUrl,
+  SharedItem,
+  SharedItemType,
+} from '../shared/schema';
 import { renderMarkdown } from '../shared/markdown';
 import { formatFullLocalTime, formatRelativeTime } from '../shared/relativeTime';
 import { MarkdownField } from './MarkdownField';
@@ -145,6 +153,26 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
   } = props;
 
   const [crossPostingId, setCrossPostingId] = useState<string | null>(null);
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+
+  const shareUrlForPost = (item: SharedItem): { url: string; isPlaceholder: boolean } | null => {
+    if (item.type !== 'post') return null;
+    const siteBase = item.canonicalUrl.replace(/\/api\/items\.json#.*$/, '');
+    const slug = item.slug || buildPostSlug(item.id, item.title);
+    return {
+      url: buildPostAbsolutePageUrl(siteBase, slug),
+      isPlaceholder: isPlaceholderSiteUrl(siteBase),
+    };
+  };
+
+  const copyPostShareUrl = (item: SharedItem) => {
+    const info = shareUrlForPost(item);
+    if (!info) return;
+    void navigator.clipboard?.writeText(info.url).then(() => {
+      setCopiedPostId(item.id);
+      setTimeout(() => setCopiedPostId((prev) => (prev === item.id ? null : prev)), 1800);
+    });
+  };
   const syndicationByItem = useMemo(() => {
     const map = new Map<string, FederatedSyndicationView>();
     for (const s of syndications) {
@@ -333,6 +361,26 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
+                  {item.type === 'post' && (() => {
+                    const info = shareUrlForPost(item);
+                    if (!info) return null;
+                    const copied = copiedPostId === item.id;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => copyPostShareUrl(item)}
+                        className="text-slate-400 hover:text-indigo-300 inline-flex items-center gap-1"
+                        title={
+                          info.isPlaceholder
+                            ? `Copy share link (${info.url}) — set your real Hosted Website URL in Profile before sharing`
+                            : `Copy shareable post link (${info.url})`
+                        }
+                        aria-label={`Copy shareable link for ${item.title}`}
+                      >
+                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => handleDeleteItem(item)}
@@ -461,6 +509,26 @@ export function PostsLibraryView(props: PostsLibraryViewProps) {
                     })()}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {item.type === 'post' && (() => {
+                      const info = shareUrlForPost(item);
+                      if (!info) return null;
+                      const copied = copiedPostId === item.id;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => copyPostShareUrl(item)}
+                          className="text-slate-400 hover:text-indigo-300 inline-flex items-center gap-1"
+                          title={
+                            info.isPlaceholder
+                              ? `Copy share link (${info.url}) — set your real Hosted Website URL in Profile before sharing`
+                              : `Copy shareable post link (${info.url})`
+                          }
+                          aria-label={`Copy shareable link for ${item.title}`}
+                        >
+                          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => {

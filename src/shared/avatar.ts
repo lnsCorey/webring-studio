@@ -8,6 +8,33 @@
  * logic from AVATAR_PAGE_SCRIPT; a test checks the two agree.
  */
 
+/**
+ * Resolves a friend's stored `avatarUrl` against their `siteUrl` when it is a safe relative
+ * `media/...` path (such as `media/profile/avatar-abc.png` published by Webring Studio).
+ * Leaves absolute URLs untouched so `safeAvatarUrl` still enforces https + same-origin.
+ */
+export function resolveFriendAvatarUrl(
+  avatarUrl: string | undefined | null,
+  siteUrl: string | undefined | null
+): string {
+  const raw = String(avatarUrl || '').trim();
+  if (!raw) return '';
+  const rel = raw.replace(/^\.\//, '');
+  if (
+    /^media\/[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(rel) &&
+    rel.split('/').every((seg) => seg !== '' && !seg.startsWith('.')) &&
+    siteUrl
+  ) {
+    try {
+      const base = String(siteUrl).trim().replace(/\/+$/, '') + '/';
+      return new URL(rel, base).href;
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
 /** The avatar URL when it's https and on the same origin as `siteUrl`; otherwise null. */
 export function safeAvatarUrl(avatarUrl: string | undefined | null, siteUrl: string | undefined | null): string | null {
   if (!avatarUrl || !siteUrl) return null;
