@@ -1,0 +1,42 @@
+name: Restrict PRs to Collaborators
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  check-author:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow collaborators only
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const allowed = new Set(['OWNER', 'COLLABORATOR', 'MEMBER']);
+            const pr = context.payload.pull_request;
+            const assoc = pr.author_association;
+            if (allowed.has(assoc)) {
+              core.info(`Allowed PR #${pr.number} from ${pr.user.login} (${assoc}).`);
+              return;
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              body: [
+                `Thanks for your interest in **${context.repo.repo}**!`,
+                '',
+                'This repository is open-source under the **Apache License 2.0** — you are welcome to clone or fork it and maintain your own version.',
+                '',
+                'Pull requests are currently restricted to invited collaborators, so this PR has been closed automatically. If you found a bug or have a suggestion, please open an **Issue** instead (see `CONTRIBUTING.md`).',
+              ].join('\n'),
+            });
+            await github.rest.pulls.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              state: 'closed',
+            });
