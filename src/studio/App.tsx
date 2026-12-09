@@ -36,7 +36,14 @@ import { ItemEdit, ItemEditor } from './ItemEditor';
 import { matchesFeedSearch } from './studioFilters';
 import { HorizontalTabs } from './HorizontalTabs';
 import { Modal } from './Modal';
-import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
+import { DatabaseStatusView, DataSettingsApi, DataSettingsView } from './DataSettingsView';
+import { DashboardView } from './DashboardView';
+import {
+  LAST_TAB_STORAGE_KEY,
+  resolveInitialStudioTab,
+  STARTUP_VIEW_STORAGE_KEY,
+  StartupViewPreference,
+} from './dashboardHelpers';
 import { AdvancedSettingsView, AutoPublishTriggersView } from './AdvancedSettingsView';
 import {
   ActivityPubFollowerView,
@@ -124,6 +131,7 @@ import {
 import type { SetupStatus } from '../shared/setup';
 import {
   BookOpen,
+  Bot,
   Camera,
   AlertTriangle,
   CheckCircle2,
@@ -139,6 +147,7 @@ import {
   Heart,
   ImagePlus,
   Layers,
+  LayoutDashboard,
   Link2,
   Lock,
   MessageSquare,
@@ -618,6 +627,7 @@ declare global {
         mutualFriendUrls?: string[];
         proxySettings?: { enabled: boolean; proxyUrl: string };
         keyRotations?: KeyRotationCertificate[];
+        sandboxInfo?: { active: boolean; sandboxDir: string };
       }>;
       listWorkspaces?: () => Promise<{
         activeWorkspaceId: string | null;
@@ -734,6 +744,9 @@ declare global {
       savePost: (canonicalUrl: string) => Promise<SavedPostView>;
       unsavePost: (savedId: string) => Promise<unknown>;
       setFeedItemViewed?: (canonicalUrl: string, viewed: boolean) => Promise<{ canonicalUrl: string; viewed: boolean }>;
+      launchFreshSandbox?: (options?: { includeWelcome?: boolean }) => Promise<{ ok: boolean; sandboxDir: string }>;
+      previewFirstLaunchWelcome?: () => Promise<{ ok: boolean }>;
+      quitAndCleanSandbox?: () => Promise<{ ok: boolean; error?: string }>;
       getFeedAlbumPhotos: (albumUrl: string) => Promise<NetworkFeedEntry[]>;
       markFeedAlbumSeen: (albumUrl: string) => Promise<{ ok: true }>;
       updateSavedNote: (savedId: string, note: string) => Promise<unknown>;
@@ -1124,25 +1137,64 @@ declare global {
   }
 }
 
-type StudioTab =
-  | 'profile'
-  | 'albums'
-  | 'items'
-  | 'friends'
-  | 'communities'
-  | 'memory'
-  | 'feed'
-  | 'preview'
-  | 'schemas'
-  | 'publish'
-  | 'mcp'
-  | 'help'
-  | 'data'
-  | 'advanced'
-  | 'federation';
+const ALL_STUDIO_TABS = [
+  'dashboard',
+  'profile',
+  'albums',
+  'items',
+  'friends',
+  'communities',
+  'memory',
+  'feed',
+  'preview',
+  'schemas',
+  'publish',
+  'mcp',
+  'help',
+  'data',
+  'advanced',
+  'federation',
+] as const;
+
+type StudioTab = (typeof ALL_STUDIO_TABS)[number];
+
+function readStartupViewPreference(): StartupViewPreference {
+  try {
+    const saved = window.localStorage.getItem(STARTUP_VIEW_STORAGE_KEY);
+    if (saved === 'last-view' || saved === 'dashboard' || saved === 'feed') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'last-view';
+}
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<StudioTab>('feed');
+  const [startupView, setStartupView] = useState<StartupViewPreference>(readStartupViewPreference);
+  const [activeTab, setActiveTab] = useState<StudioTab>(() => {
+    const pref = readStartupViewPreference();
+    let lastTab: string | null = null;
+    try {
+      lastTab = window.localStorage.getItem(LAST_TAB_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    return resolveInitialStudioTab(pref, lastTab, ALL_STUDIO_TABS, 'dashboard');
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAST_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
+  const handleChangeStartupView = (next: StartupViewPreference) => {
+    setStartupView(next);
+    try {
+      window.localStorage.setItem(STARTUP_VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   type SidebarSectionId = 'social' | 'site' | 'help' | 'settings';
   const [openSidebarSections, setOpenSidebarSections] = useState<Record<SidebarSectionId, boolean>>({
     social: true,
@@ -1151,6 +1203,14 @@ export const App: React.FC = () => {
     settings: false,
   });
   const [dbLimitLevel, setDbLimitLevel] = useState<'ok' | 'warning' | 'critical'>('ok');
+  const [dbStatus, setDbStatus] = useState<DatabaseStatusView | null>(null);
+  const [crawlingFriendId, setCrawlingFriendId] = useState<string | null>(null);
+  const [sandboxInfo, setSandboxInfo] = useState<{ active: boolean; sandboxDir: string }>({
+    active: false,
+    sandboxDir: '',
+  });
+  const [sandboxIncludeWelcome, setSandboxIncludeWelcome] = useState(true);
+  const [launchingSandbox, setLaunchingSandbox] = useState(false);
   const [appTheme, setAppTheme] = useState<'dark' | 'light' | 'system'>(() => {
     try {
       const saved = window.localStorage.getItem('webring-studio-theme');
@@ -1189,6 +1249,7 @@ export const App: React.FC = () => {
     setOpenSidebarSections((prev) => ({ ...prev, [section]: !prev[section] }));
   useEffect(() => {
     const section: SidebarSectionId =
+      activeTab === 'dashboard' ||
       activeTab === 'feed' ||
       activeTab === 'profile' ||
       activeTab === 'albums' ||
@@ -1277,7 +1338,10 @@ export const App: React.FC = () => {
   // Multi-Persona compartmentalization state
   const [activePersonaId, setActivePersonaId] = useState<string>('default');
   useEffect(() => {
-    window.studioApi?.getDatabaseStatus?.().then((s) => setDbLimitLevel(s.limitLevel)).catch(() => undefined);
+    window.studioApi?.getDatabaseStatus?.().then((s) => {
+      setDbStatus(s);
+      setDbLimitLevel(s.limitLevel);
+    }).catch(() => undefined);
   }, [activePersonaId]);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [showSetupWizard, setShowSetupWizard] = useState(false);
@@ -1305,6 +1369,7 @@ export const App: React.FC = () => {
   const [displayName, setDisplayName] = useState('');
   const [tagline, setTagline] = useState('');
   const [nowText, setNowText] = useState('');
+  const [isAgent, setIsAgent] = useState(false);
   const [bio, setBio] = useState('');
   const [location, setLocation] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -1905,6 +1970,9 @@ export const App: React.FC = () => {
       setProxySettings(data.proxySettings);
     }
     setKeyRotations(data.keyRotations || []);
+    if (data.sandboxInfo) {
+      setSandboxInfo(data.sandboxInfo);
+    }
     if (window.studioApi.getSchedule) {
       window.studioApi.getSchedule().then(setScheduleOverview).catch(() => undefined);
     }
@@ -1915,6 +1983,7 @@ export const App: React.FC = () => {
     setDisplayName(p.displayName);
     setTagline(p.tagline);
     setNowText(p.now?.text || '');
+    setIsAgent(Boolean(p.isAgent));
     setBio(p.bio);
     setLocation(p.location);
     setAvatarUrl(p.avatarUrl);
@@ -2278,6 +2347,7 @@ export const App: React.FC = () => {
       tagline,
       bio,
       now: nowText.trim() ? { text: nowText.trim().slice(0, 140), updatedAt: new Date().toISOString() } : null,
+      isAgent,
       location,
       avatarUrl,
       bannerUrl,
@@ -3888,6 +3958,11 @@ export const App: React.FC = () => {
   type NavItem = { id: StudioTab; label: string; icon: React.ReactNode; badge?: number; alert?: string };
   const socialNavItems: NavItem[] = [
     {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
+    },
+    {
       id: 'feed',
       label: 'Neighborhood Feed',
       icon: <Radio className="w-4 h-4 shrink-0" />,
@@ -4112,7 +4187,7 @@ export const App: React.FC = () => {
                     >
                       {scopedPersonas.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.label} — {p.displayName}
+                          {p.isAgent ? '[Agent] ' : ''}{p.label} — {p.displayName}
                         </option>
                       ))}
                     </select>
@@ -4142,6 +4217,17 @@ export const App: React.FC = () => {
                         <span className="text-xs font-bold text-white truncate">
                           {bundle.profile.displayName}
                         </span>
+                        {bundle.profile.isAgent && (
+                          <span
+                            role="note"
+                            aria-label="Agent-managed persona"
+                            title="Agent-managed persona"
+                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-semibold shrink-0"
+                          >
+                            <Bot className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>Agent</span>
+                          </span>
+                        )}
                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-medium truncate">
                           {personas.find((p) => p.id === activePersonaId)?.label || 'Primary'}
                         </span>
@@ -4428,6 +4514,30 @@ export const App: React.FC = () => {
 
         {/* Scrollable Workspace */}
         <div className="flex-1 overflow-y-auto p-6">
+          {sandboxInfo.active && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="max-w-7xl mx-auto mb-4 px-4 py-2.5 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="min-w-0">
+                <strong className="text-cyan-200 font-bold">Sandbox Test DB Active</strong>{' '}
+                <span className="text-slate-300">
+                  — Isolated temporary database; your real Webring Studio data is untouched.
+                </span>
+                {sandboxInfo.sandboxDir && (
+                  <code className="ml-2 text-[11px] text-cyan-300/90 break-all">{sandboxInfo.sandboxDir}</code>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void window.studioApi?.quitAndCleanSandbox?.()}
+                className="px-3 py-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white font-semibold shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+              >
+                Quit &amp; Delete Sandbox
+              </button>
+            </div>
+          )}
           {isPlaceholderSiteUrl(bundle.profile.siteUrl) && activeTab !== 'profile' && (
             <div className="max-w-5xl mx-auto mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3 text-sm">
               <div>
@@ -4458,6 +4568,121 @@ export const App: React.FC = () => {
             </div>
           )}
           {/* TAB 1: PROFILE & IDENTITY */}
+          {activeTab === 'dashboard' && (
+            <div className="max-w-7xl mx-auto">
+              <DashboardView
+                profile={bundle.profile}
+                allFriends={allFriends}
+                mutualFriendUrls={mutualFriendUrls}
+                friendNotices={friendNotices}
+                friendSyncNotices={friendSyncNotices}
+                networkFeed={networkFeed}
+                viewedFeedUrls={viewedFeedUrls}
+                savedPostsCount={savedPosts.length}
+                hostedRingCount={hostedRings.length}
+                joinedRingCount={joinedRings.filter((r) => r.status === 'member').length}
+                hubCount={webringHubs.length}
+                lastPublishedAt={publishSettings.lastPublishedAt}
+                hasUnpublishedChanges={changesSinceLastPublish > 0 || !publishedUpToDate}
+                isCrawling={isSyncingFriends}
+                isPublishing={false}
+                crawlingFriendId={crawlingFriendId}
+                dbStatus={dbStatus}
+                dbLimitLevel={dbLimitLevel}
+                scheduleSummary={
+                  activeSchedule
+                    ? {
+                        paused: Boolean(scheduleOverview?.app.paused),
+                        syncEnabled: activeSchedule.schedule.sync.enabled,
+                        nextSyncAt: activeSchedule.nextSyncAt,
+                        syncDescription: activeSchedule.describe.sync,
+                        publishEnabled: activeSchedule.schedule.publish.enabled,
+                        nextPublishAt: activeSchedule.nextPublishAt,
+                        runningJob:
+                          scheduleOverview?.running?.personaId === activePersonaId
+                            ? scheduleOverview.running.job
+                            : null,
+                      }
+                    : null
+                }
+                mcpSummary={
+                  mcpInfo
+                    ? {
+                        running: Boolean(mcpInfo.status.running),
+                        readOnlyMode: mcpInfo.readOnlyMode !== false,
+                        toolCount: mcpInfo.status.toolCount || 24,
+                        pendingApprovals: mcpInfo.pendingApprovals?.length || 0,
+                        heldAgentChanges: heldChanges.length,
+                      }
+                    : null
+                }
+                formatRelativeTime={formatRelativeTime}
+                formatFullLocalTime={formatFullLocalTime}
+                formatBytes={formatBytes}
+                onSyncAllFriends={() => void handleSyncAllFriends()}
+                onSyncFriend={(friend) => {
+                  if (!window.studioApi) return;
+                  setCrawlingFriendId(friend.id);
+                  void window.studioApi
+                    .crawlFriend(friend.siteUrl)
+                    .then(async (res) => {
+                      await refreshStudioData();
+                      notify(
+                        res.success
+                          ? `Synced ${friend.displayName}.`
+                          : `Could not sync ${friend.displayName}: ${res.error || 'unreachable'}`
+                      );
+                    })
+                    .finally(() => setCrawlingFriendId(null));
+                }}
+                onToggleFriendVisibility={async (friend, nextVisibility) => {
+                  if (!window.studioApi) return;
+                  await window.studioApi.setFriendVisibility(friend.id, nextVisibility);
+                  await refreshStudioData();
+                  notify(`${friend.displayName} is now ${nextVisibility}.`);
+                }}
+                onAddFriendBack={(notice) => {
+                  if (!window.studioApi) return;
+                  void window.studioApi
+                    .addFriend({
+                      siteUrl: notice.siteUrl,
+                      displayName: notice.displayName,
+                      handle: notice.handle || '',
+                      visibility: 'private',
+                    })
+                    .then(async () => {
+                      await window.studioApi?.crawlFriend(notice.siteUrl).catch(() => undefined);
+                      await refreshStudioData();
+                      notify(`Added ${notice.displayName} back to your friends.`);
+                    });
+                }}
+                onSetNow={async (text) => {
+                  if (!window.studioApi) return;
+                  await saveProfile({
+                    now: text ? { text: text.slice(0, 140), updatedAt: new Date().toISOString() } : null,
+                  });
+                  await refreshStudioData();
+                  notify(text ? 'Now status updated.' : 'Now status cleared.');
+                }}
+                onOpenExternalUrl={(url) => void window.studioApi?.openExternal(url)}
+                onNavigate={(tab, subAction) => {
+                  if (tab === 'friends' && subAction === 'notices') {
+                    setFriendsSubTab('notices');
+                  } else if (tab === 'friends') {
+                    setFriendsSubTab('friends');
+                  }
+                  if (tab === 'publish' && subAction === 'schedule') {
+                    setPublishSubTab('schedule');
+                  }
+                  if (tab === 'feed' && subAction === 'saved') {
+                    setFeedScope('saved');
+                  }
+                  setActiveTab(tab);
+                }}
+              />
+            </div>
+          )}
+
           {activeTab === 'profile' && (
             <div className="max-w-4xl mx-auto space-y-6">
               <div>
@@ -4550,6 +4775,25 @@ export const App: React.FC = () => {
                     placeholder="What are you working on, reading, or building right now?"
                     className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-indigo-500 focus:outline-none"
                   />
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-start gap-3">
+                  <input
+                    id="profile-is-agent"
+                    type="checkbox"
+                    checked={isAgent}
+                    onChange={(e) => setIsAgent(e.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-2 focus:ring-cyan-400"
+                  />
+                  <label htmlFor="profile-is-agent" className="cursor-pointer space-y-0.5">
+                    <span className="text-sm font-semibold text-slate-100 inline-flex items-center gap-1.5">
+                      <Bot className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+                      <span>Is Agent (AI-managed persona)</span>
+                    </span>
+                    <span className="block text-xs text-slate-400">
+                      Displays an Agent icon on this persona in Webring Studio and publishes an accessible &ldquo;Agent&rdquo; indicator badge on your social profile so readers know content is agent-generated.
+                    </span>
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -9645,22 +9889,124 @@ export const App: React.FC = () => {
           )}
 
           {/* TAB 12: SETTINGS -> ADVANCED */}
-          {activeTab === 'advanced' && activeSchedule && (
-            <AdvancedSettingsView
-              personaLabel={activeSchedule.label || bundle?.profile.displayName || 'Current Persona'}
-              destination={activeSchedule.schedule.publish.destination}
-              autoPublish={activeSchedule.schedule.autoPublish}
-              autoPublishStatus={activeSchedule.autoPublishStatus}
-              paused={Boolean(scheduleOverview?.app.paused)}
-              onUpdateAutoPublish={(patch) => handleSetSchedule({ autoPublish: patch })}
-              onUpdateDestination={(destination) => handleSetSchedule({ publish: { destination } })}
-              onPublishNow={() => void handleAutoPublishNow()}
-              onCancelPending={() => void handleAutoPublishCancel()}
-              onOpenPublishSettings={() => {
-                setPublishSubTab('deploy-site');
-                setActiveTab('publish');
-              }}
-            />
+          {activeTab === 'advanced' && (
+            <div className="max-w-4xl mx-auto space-y-6">
+              <section
+                aria-labelledby="startup-view-pref-heading"
+                className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3"
+              >
+                <div>
+                  <h2 id="startup-view-pref-heading" className="text-base font-bold text-slate-100">
+                    Startup View
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Choose which view opens when Webring Studio launches. By default, Studio remembers the last view you used (starting on Dashboard the first time).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label htmlFor="startup-view-select" className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Open on launch
+                  </label>
+                  <select
+                    id="startup-view-select"
+                    value={startupView}
+                    onChange={(e) => handleChangeStartupView(e.target.value as StartupViewPreference)}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="last-view">Last View (Default — remembers where you left off)</option>
+                    <option value="dashboard">Dashboard</option>
+                    <option value="feed">Neighborhood Feed</option>
+                  </select>
+                </div>
+              </section>
+
+              <section
+                aria-labelledby="developer-tools-heading"
+                className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-4"
+              >
+                <div>
+                  <h2 id="developer-tools-heading" className="text-base font-bold text-slate-100">
+                    Developer Tools
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Test Webring Studio with a completely empty, isolated database in a separate window without touching your real personas, SQLite files, or settings.
+                  </p>
+                </div>
+
+                <div className="flex items-start gap-2.5">
+                  <input
+                    id="dev-sandbox-welcome"
+                    type="checkbox"
+                    checked={sandboxIncludeWelcome}
+                    onChange={(e) => setSandboxIncludeWelcome(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-2 focus:ring-indigo-400"
+                  />
+                  <label htmlFor="dev-sandbox-welcome" className="text-xs text-slate-300 cursor-pointer">
+                    Include Splash Screen &amp; First-Launch Welcome (simulates a brand-new user install)
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={launchingSandbox}
+                    onClick={async () => {
+                      if (!window.studioApi?.launchFreshSandbox) return;
+                      setLaunchingSandbox(true);
+                      try {
+                        const res = await window.studioApi.launchFreshSandbox({
+                          includeWelcome: sandboxIncludeWelcome,
+                        });
+                        if (res?.ok) {
+                          notify(`Launched fresh sandbox instance (${res.sandboxDir}).`);
+                        }
+                      } finally {
+                        setLaunchingSandbox(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+                  >
+                    {launchingSandbox ? 'Launching Sandbox…' : 'Launch Fresh Sandbox Instance'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void window.studioApi?.previewFirstLaunchWelcome?.()}
+                    className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  >
+                    Preview First-Launch Welcome
+                  </button>
+
+                  {sandboxInfo.active && (
+                    <button
+                      type="button"
+                      onClick={() => void window.studioApi?.quitAndCleanSandbox?.()}
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-rose-600/90 hover:bg-rose-500 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                    >
+                      Quit &amp; Delete This Sandbox
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {activeSchedule && (
+                <AdvancedSettingsView
+                  personaLabel={activeSchedule.label || bundle?.profile.displayName || 'Current Persona'}
+                  destination={activeSchedule.schedule.publish.destination}
+                  autoPublish={activeSchedule.schedule.autoPublish}
+                  autoPublishStatus={activeSchedule.autoPublishStatus}
+                  paused={Boolean(scheduleOverview?.app.paused)}
+                  onUpdateAutoPublish={(patch) => handleSetSchedule({ autoPublish: patch })}
+                  onUpdateDestination={(destination) => handleSetSchedule({ publish: { destination } })}
+                  onPublishNow={() => void handleAutoPublishNow()}
+                  onCancelPending={() => void handleAutoPublishCancel()}
+                  onOpenPublishSettings={() => {
+                    setPublishSubTab('deploy-site');
+                    setActiveTab('publish');
+                  }}
+                />
+              )}
+            </div>
           )}
 
           {/* TAB 13: SETTINGS -> FEDERATION (Phase E1 Bluesky + Phase E2 ActivityPub) */}
@@ -12048,6 +12394,17 @@ git push -u origin main --force`}
                                 <span className="font-bold text-sm text-white truncate">
                                   {p.displayName}
                                 </span>
+                                {p.isAgent && (
+                                  <span
+                                    role="note"
+                                    aria-label="Agent-managed persona"
+                                    title="Agent-managed persona"
+                                    className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-semibold shrink-0"
+                                  >
+                                    <Bot className="w-3 h-3" aria-hidden="true" />
+                                    <span>Agent</span>
+                                  </span>
+                                )}
                                 {isEditing ? (
                                   <span className="inline-flex items-center gap-1">
                                     <input

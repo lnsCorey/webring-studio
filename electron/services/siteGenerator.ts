@@ -2097,6 +2097,7 @@ ${AVATAR_PAGE_SCRIPT}
                 <div class="flex flex-wrap items-center gap-2">
                   \${webringLogoUrl ? \`<img class="wr-site-logo" src="\${esc(webringLogoUrl)}" alt="Webring" title="Webring Social Media Site" />\` : ''}
                   <h1 class="text-2xl sm:text-3xl font-extrabold">\${esc(profile.displayName)}</h1>
+                  \${profile.isAgent ? \`<span class="wr-agent-badge" role="note" aria-label="Agent-managed profile: content is agent-generated" title="This profile is managed by an AI agent — content is agent-generated"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span>Agent</span></span>\` : ''}
                   \${stackHandle ? \`<span class="text-sm opacity-70">\${esc(stackHandle)}</span>\` : ''}
                   <span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono break-all" title="Verified Ed25519 DID Identity">\${esc(profile.did)}</span>
                 </div>

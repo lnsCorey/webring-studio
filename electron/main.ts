@@ -18,6 +18,8 @@ import {
 } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import { spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import { ActivePersonaContext, PersonaManager } from './services/personaManager';
 import { applyGuildPreset } from './services/guildPresetService';
@@ -78,7 +80,14 @@ import {
   replacePhotoImage,
   setProfileImageFromFile,
 } from './services/mediaLibrary';
-import { showSplash } from './splash';
+import {
+  isSafeSandboxDir,
+  markFirstLaunchWelcomeSeen,
+  SANDBOX_DIR_PREFIX,
+  shouldShowFirstLaunchWelcome,
+  showFirstLaunchWelcome,
+  showSplash,
+} from './splash';
 import { savePost, unsavePost } from './services/savedPosts';
 import { DataManagementService } from './services/dataManagement';
 import { MasBookmarkManager } from './services/masBookmarks';
@@ -703,13 +712,18 @@ function handleDeepLinkUrl(rawUri: string) {
   }
 }
 
-// Register custom protocol `webring://`
-if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('webring', process.execPath, [path.resolve(process.argv[1])]);
+const isFreshSandbox = process.argv.includes('--fresh-sandbox');
+let cleanSandboxOnQuit = false;
+
+// Register custom protocol `webring://` (skipped in fresh sandbox instances so we never hijack the real install)
+if (!isFreshSandbox) {
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('webring', process.execPath, [path.resolve(process.argv[1])]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient('webring');
   }
-} else {
-  app.setAsDefaultProtocolClient('webring');
 }
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -729,18 +743,33 @@ if (!gotTheLock) {
     const startHidden =
       process.argv.includes('--background') ||
       (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
-    // Opening the personas reads their keys from the OS keychain, which can block on a macOS
-    // Keychain prompt, so this comes before the splash
-    await initServices();
-    await applyWindowProxy();
-    registerIpcHandlers();
-    // The splash plays while the main window loads; skipped in the background, for a webring://
-    // link launch, or with --no-splash
     const launchedByLink = process.argv.some((arg) => arg.startsWith('webring://'));
-    const splashDone =
-      startHidden || launchedByLink || process.argv.includes('--no-splash')
-        ? null
-        : showSplash(assetPath('splash.html'));
+    const skipSplash = startHidden || launchedByLink || process.argv.includes('--no-splash');
+    const userDataDir = app.getPath('userData');
+    const showWelcome =
+      !skipSplash &&
+      shouldShowFirstLaunchWelcome(userDataDir, { force: process.argv.includes('--show-welcome') });
+
+    let splashDone: Promise<void> | null = null;
+    if (showWelcome) {
+      // On a brand-new install, play the splash and then fade into the first-launch welcome card
+      // BEFORE initServices() touches the OS keychain, so the user understands the Keychain prompt.
+      await showSplash(assetPath('splash.html'));
+      await showFirstLaunchWelcome(assetPath('first-launch-welcome.html'));
+      markFirstLaunchWelcomeSeen(userDataDir);
+      await initServices();
+      await applyWindowProxy();
+      registerIpcHandlers();
+    } else {
+      // Opening the personas reads their keys from the OS keychain, which can block on a macOS
+      // Keychain prompt, so this comes before the splash on subsequent launches.
+      await initServices();
+      await applyWindowProxy();
+      registerIpcHandlers();
+      // The splash plays while the main window loads; skipped in the background, for a webring://
+      // link launch, or with --no-splash
+      splashDone = skipSplash ? null : showSplash(assetPath('splash.html'));
+    }
     protocol.handle('studio-media', (request) => {
       // Studio uses:
       // - studio-media://local/<path> for the active persona's Media Library (preview's <base> gives /media/<path>)
@@ -893,7 +922,60 @@ function registerIpcHandlers() {
       mutualFriendUrls: ctx.db.getMutualFriendUrls(),
       proxySettings: ctx.db.getProxySettings(),
       keyRotations: ctx.db.getKeyRotations(),
+      sandboxInfo: {
+        active: isFreshSandbox,
+        sandboxDir: isFreshSandbox ? app.getPath('userData') : '',
+      },
     };
+  });
+
+  // Developer Tools: launch an isolated fresh-DB sandbox instance without touching real user data
+  ipcMain.handle('studio:launch-fresh-sandbox', (_e, options?: { includeWelcome?: boolean }) => {
+    const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), SANDBOX_DIR_PREFIX));
+    const args: string[] = [];
+    if (!app.isPackaged) {
+      args.push(app.getAppPath());
+    }
+    args.push(`--user-data-dir=${sandboxDir}`, '--fresh-sandbox');
+    if (options?.includeWelcome === false) {
+      args.push('--no-splash');
+    }
+    const child = spawn(process.execPath, args, {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    return { ok: true, sandboxDir };
+  });
+
+  ipcMain.handle('studio:preview-first-launch-welcome', async () => {
+    await showFirstLaunchWelcome(assetPath('first-launch-welcome.html'));
+    return { ok: true };
+  });
+
+  ipcMain.handle('studio:quit-and-clean-sandbox', () => {
+    const currentDir = app.getPath('userData');
+    if (!isFreshSandbox || !isSafeSandboxDir(currentDir)) {
+      return { ok: false, error: 'Not running in a temporary sandbox instance.' };
+    }
+    cleanSandboxOnQuit = true;
+    app.once('will-quit', () => {
+      if (!cleanSandboxOnQuit) return;
+      try {
+        personaManager?.getActiveContext().db.close();
+      } catch {
+        // ignore close errors
+      }
+      try {
+        if (isSafeSandboxDir(currentDir)) {
+          fs.rmSync(currentDir, { recursive: true, force: true });
+        }
+      } catch {
+        // best-effort cleanup on Windows if a file handle is still releasing
+      }
+    });
+    app.quit();
+    return { ok: true };
   });
 
   // Saved posts, viewed feed items, and the feed window (all local only)

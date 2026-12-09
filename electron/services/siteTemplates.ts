@@ -99,6 +99,9 @@ export const TEMPLATE_CSS = String.raw`
     .wr-site-logo-lg { width: 2.15rem; height: 2.15rem; }
     .wr-site-logo-sm { width: 1.25rem; height: 1.25rem; border-radius: 0.3rem; }
     .wr-site-brand { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .wr-agent-badge { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.72rem; line-height: 1; font-weight: 700; letter-spacing: 0.02em; padding: 0.28rem 0.6rem; border-radius: 999px; border: 1px solid color-mix(in srgb, #22d3ee 45%, transparent); background: color-mix(in srgb, #0891b2 20%, transparent); color: #67e8f9; vertical-align: middle; }
+    .wr-agent-badge svg { width: 0.85rem; height: 0.85rem; flex-shrink: 0; }
+    body.tpl-light .wr-agent-badge, body.theme-facepace .wr-agent-badge, body.theme-editorial-paper .wr-agent-badge, body.theme-clean-paper .wr-agent-badge { background: #ecfeff; border-color: #0891b2; color: #155e75; }
 
     /* Facepace: cover, intro sidebar and post cards */
     body.theme-facepace { --tpl-accent: #3460d4; --tpl-line: #dfe3ea; background: #eef1f6; color: #1c2433; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -541,13 +544,16 @@ export function renderTemplatePage(ctx: any): string {
     ctx.webringLogoUrl
       ? '<img class="wr-site-logo' + (cls ? ' ' + cls : '') + '" src="' + esc(ctx.webringLogoUrl) + '" alt="Webring" title="Webring Social Media Site" />'
       : '';
+  const agentBadge = profile.isAgent
+    ? '<span class="wr-agent-badge" role="note" aria-label="Agent-managed profile: content is agent-generated" title="This profile is managed by an AI agent — content is agent-generated"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span>Agent</span></span>'
+    : '';
 
   if (shell === 'sidebar') {
     const hasBannerAndAvatar = Boolean(profile.bannerUrl && profile.avatarUrl);
     const header =
       '<div class="card-surface rounded-xl overflow-hidden">' + banner('fp-cover') +
       '<div class="fp-id' + (hasBannerAndAvatar ? ' fp-id-overlap' : '') + '">' + avatar('') +
-      '<div class="flex-1 min-w-0 pb-1"><h1>' + name + '</h1>' +
+      '<div class="flex-1 min-w-0 pb-1"><div class="flex flex-wrap items-center gap-2"><h1>' + name + '</h1>' + agentBadge + '</div>' +
       (handle ? '<p class="text-xs tpl-muted">' + esc(handle) + '</p>' : '') +
       '<p class="text-sm tpl-muted font-semibold mt-0.5">' + friendCount + ' friends' + (profile.tagline ? ' · ' + esc(profile.tagline) : '') + '</p></div>' +
       '<div class="flex flex-wrap gap-2 pb-1">' + addFriend('tpl-btn-solid') + jsonLink + '</div></div>' + tabs('', rendered) + '</div>';
@@ -567,7 +573,7 @@ export function renderTemplatePage(ctx: any): string {
   if (shell === 'deck') {
     const profileColumn =
       '<div class="td-col td-profile" data-region="profile">' + banner('td-banner') + avatar('') +
-      '<div class="td-body"><div class="wr-site-brand">' + logoImg('') + '<h1 class="text-xl font-extrabold">' + name + '</h1></div>' +
+      '<div class="td-body"><div class="wr-site-brand">' + logoImg('') + '<h1 class="text-xl font-extrabold">' + name + '</h1>' + agentBadge + '</div>' +
       (handle ? '<p class="text-sm tpl-muted">' + esc(handle) + '</p>' : '') +
       (profile.tagline ? '<p class="text-sm font-semibold mt-1">' + esc(profile.tagline) + '</p>' : '') +
       (profile.bio ? '<div class="prose-block profile-bio text-sm mt-2">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
@@ -593,7 +599,7 @@ export function renderTemplatePage(ctx: any): string {
       '<div class="xs-head">' + banner('xs-banner') +
       '<div class="xs-id' + (hasBannerAndAvatar ? ' xs-id-overlap' : '') + '">' + avatar('') +
       '<div class="flex flex-wrap gap-2 pb-1 ml-auto">' + jsonLink + addFriend('tpl-btn-solid') + '</div></div>' +
-      '<div class="px-4 pt-3 pb-3"><h1 class="text-xl font-extrabold">' + name + '</h1>' +
+      '<div class="px-4 pt-3 pb-3"><div class="flex flex-wrap items-center gap-2"><h1 class="text-xl font-extrabold">' + name + '</h1>' + agentBadge + '</div>' +
       (handle ? '<p class="tpl-muted text-sm">' + esc(handle) + '</p>' : '') +
       (profile.tagline ? '<p class="mt-1.5 text-sm font-semibold">' + esc(profile.tagline) + '</p>' : '') +
       (profile.bio ? '<div class="prose-block profile-bio mt-2.5 text-[15px]">' + ctx.renderMarkdown(profile.bio) + '</div>' : '') +
@@ -615,7 +621,7 @@ export function renderTemplatePage(ctx: any): string {
       '<div class="ip-head' + (avatarHtml ? '' : ' ip-head-no-avatar') + '">' +
       (avatarHtml ? '<div class="ip-ring">' + avatarHtml + '</div>' : '') +
       '<div class="min-w-0">' +
-      '<div class="flex flex-wrap items-center gap-3">' + logoImg('') + '<h1 class="text-xl font-bold">' + esc(handle || profile.displayName) + '</h1>' + addFriend('tpl-btn-solid') + jsonLink + '</div>' +
+      '<div class="flex flex-wrap items-center gap-3">' + logoImg('') + '<h1 class="text-xl font-bold">' + esc(handle || profile.displayName) + '</h1>' + agentBadge + addFriend('tpl-btn-solid') + jsonLink + '</div>' +
       '<div class="mt-3">' + stats([[postCount, 'posts'], [photoCount, 'photos'], [friendCount, 'friends']]) + '</div>' +
       '<p class="font-bold mt-3">' + name + '</p>' +
       (profile.tagline ? '<p class="text-sm tpl-muted">' + esc(profile.tagline) + '</p>' : '') +
@@ -637,7 +643,7 @@ export function renderTemplatePage(ctx: any): string {
   const likeCount = ctx.endorsementCount;
   const header =
     '<div class="tt-head">' + logoImg('') + avatar('') +
-    '<h1>' + esc(handle || profile.displayName) + '</h1>' +
+    '<h1>' + esc(handle || profile.displayName) + '</h1>' + agentBadge +
     '<p class="text-sm font-semibold">' + name + '</p>' +
     (profile.tagline ? '<p class="text-xs tpl-muted">' + esc(profile.tagline) + '</p>' : '') +
     stats([[friendCount, 'Friends'], [likeCount, 'Likes'], [postCount, 'Posts']]) +

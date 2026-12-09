@@ -1666,6 +1666,8 @@ export class StudioDatabase {
       ['avatar_url', "TEXT NOT NULL DEFAULT ''"],
       ['tagline', "TEXT NOT NULL DEFAULT ''"],
     ]);
+    addColumns('friends', [['last_published_at', 'TEXT']]);
+    addColumns('profile', [['is_agent', 'INTEGER NOT NULL DEFAULT 0']]);
 
     // Site Design: look & feel options and the page's content blocks (JSON; empty = defaults)
     const profileColumns = this.db.prepare('PRAGMA table_info(profile)').all() as Array<{ name: string }>;
@@ -2510,6 +2512,7 @@ export class StudioDatabase {
       theme: ProfileThemeSchema.catch('neo-webring').parse(row.theme),
       ...readDesign(row),
       atprotoHandle: String(row.atproto_handle || ''),
+      ...(Number(row.is_agent || 0) === 1 ? { isAgent: true } : {}),
       commentConfig,
       analyticsAddon,
       adsAddon,
@@ -3948,6 +3951,7 @@ export class StudioDatabase {
           appearance_json = ?,
           layout_json = ?,
           now_json = ?,
+          is_agent = ?,
           updated_at = ?
         WHERE id = 1`
       )
@@ -3975,6 +3979,7 @@ export class StudioDatabase {
             ? JSON.stringify(current.layout)
             : '',
         nextNow ? JSON.stringify(nextNow) : null,
+        (updates.isAgent !== undefined ? Boolean(updates.isAgent) : Boolean(current.isAgent)) ? 1 : 0,
         now
       );
 
@@ -4631,6 +4636,9 @@ export class StudioDatabase {
         ? r.key_status
         : 'unverified') as FriendKeyStatus,
       lastCrawledAt: r.last_crawled_at ? String(r.last_crawled_at) : undefined,
+      lastPublishedAt:
+        (r.last_published_at ? String(r.last_published_at) : undefined) ||
+        this.getDocumentFreshnessMark(`${normalizeSiteUrl(String(r.site_url))}/api/manifest.json`),
       addedAt: String(r.added_at),
       ...(r.last_sync_error
         ? { lastSyncError: String(r.last_sync_error), lastSyncErrorAt: String(r.last_sync_error_at || '') }
@@ -4660,6 +4668,8 @@ export class StudioDatabase {
     keyStatus?: FriendKeyStatus;
     /** Set only by the crawler, so manual edits don't look like a sync. */
     lastCrawledAt?: string;
+    /** Set only by the crawler from the verified manifest.updatedAt. */
+    lastPublishedAt?: string;
   }): FriendConnection {
     const normalizedUrl = normalizeSiteUrl(input.siteUrl);
     const did = input.did || siteUrlToDidWeb(normalizedUrl);
@@ -4682,7 +4692,8 @@ export class StudioDatabase {
             visibility = COALESCE(?, visibility),
             pinned_public_key_pem = COALESCE(NULLIF(?, ''), pinned_public_key_pem),
             key_status = COALESCE(?, key_status),
-            last_crawled_at = COALESCE(?, last_crawled_at)
+            last_crawled_at = COALESCE(?, last_crawled_at),
+            last_published_at = COALESCE(?, last_published_at)
           WHERE id = ?`
         )
         .run(
@@ -4696,6 +4707,7 @@ export class StudioDatabase {
           input.pinnedPublicKeyPem || '',
           input.keyStatus ?? null,
           input.lastCrawledAt ?? null,
+          input.lastPublishedAt ?? null,
           existing.id
         );
       return this.getFriendById(existing.id)!;
@@ -4704,8 +4716,8 @@ export class StudioDatabase {
     const id = `friend-${crypto.randomBytes(4).toString('hex')}`;
     this.db
       .prepare(
-        `INSERT INTO friends (id, site_url, did, display_name, handle, avatar_url, bio, relationship_json, visibility, pinned_public_key_pem, key_status, last_crawled_at, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO friends (id, site_url, did, display_name, handle, avatar_url, bio, relationship_json, visibility, pinned_public_key_pem, key_status, last_crawled_at, last_published_at, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -4720,6 +4732,7 @@ export class StudioDatabase {
         input.pinnedPublicKeyPem || '',
         input.keyStatus || (input.pinnedPublicKeyPem ? 'pinned' : 'unverified'),
         input.lastCrawledAt ?? null,
+        input.lastPublishedAt ?? null,
         now
       );
     this.db.prepare('DELETE FROM friend_notices WHERE site_url = ?').run(normalizedUrl);
@@ -7316,6 +7329,7 @@ export class StudioDatabase {
       ...(rawProfile.appearance && Object.keys(rawProfile.appearance).length ? { appearance: rawProfile.appearance } : {}),
       ...(rawProfile.layout ? { layout: rawProfile.layout } : {}),
       atprotoHandle: rawProfile.atprotoHandle,
+      ...(rawProfile.isAgent ? { isAgent: true } : {}),
       ...(configuredMirrors.length ? { mirrorUrls: configuredMirrors } : {}),
       ...(rawProfile.commentConfig ? { commentConfig: rawProfile.commentConfig } : {}),
       ...(rawProfile.analyticsAddon ? { analyticsAddon: rawProfile.analyticsAddon } : {}),
