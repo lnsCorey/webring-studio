@@ -51,6 +51,10 @@ contextBridge.exposeInMainWorld('studioApi', {
   updateSavedNote: (savedId: string, note: string) => ipcRenderer.invoke('studio:saved-note', savedId, note),
   setFeedItemViewed: (canonicalUrl: string, viewed: boolean) =>
     ipcRenderer.invoke('studio:set-feed-item-viewed', canonicalUrl, viewed),
+  launchFreshSandbox: (options?: { includeWelcome?: boolean }) =>
+    ipcRenderer.invoke('studio:launch-fresh-sandbox', options),
+  previewFirstLaunchWelcome: () => ipcRenderer.invoke('studio:preview-first-launch-welcome'),
+  quitAndCleanSandbox: () => ipcRenderer.invoke('studio:quit-and-clean-sandbox'),
   setFeedRetention: (days: number) => ipcRenderer.invoke('studio:set-feed-retention', days),
   updateItem: (itemId: string, updates: unknown) => ipcRenderer.invoke('studio:update-item', itemId, updates),
   addFriend: (input: unknown) => ipcRenderer.invoke('studio:add-friend', input),

@@ -413,6 +413,8 @@ export const ProfileDocumentSchema = z.object({
   atprotoHandle: z.string().optional(),
   /** Optional secondary mirror URLs (e.g. fallback Community Relay) signed by the same Ed25519 key. */
   mirrorUrls: z.array(z.string()).max(3).optional(),
+  /** Optional indicator that this persona is managed by an AI agent (content is agent-generated). */
+  isAgent: z.boolean().optional(),
   commentConfig: CommentConfigSchema.optional(),
   analyticsAddon: AnalyticsAddonSchema.optional(),
   adsAddon: AdsAddonSchema.optional(),
@@ -700,6 +702,8 @@ export const FriendConnectionSchema = z.object({
   pinnedPublicKeyPem: z.string().optional(),
   keyStatus: FriendKeyStatusSchema.default('unverified').optional(),
   lastCrawledAt: z.string().optional(),
+  /** Local only, never exported: last verified manifest.updatedAt observed from this friend's site. */
+  lastPublishedAt: z.string().optional(),
   addedAt: z.string(),
   // Local only, never exported: why the last sync couldn't use one of this friend's documents
   lastSyncError: z.string().optional(),
@@ -1033,6 +1037,8 @@ export interface PersonaSummary {
   createdAt: string;
   /** Optional persona role classification for human-orchestrated local agent workspaces. */
   kind?: 'human' | 'agent';
+  /** True when the persona's Profile & Identity "Is Agent" checkbox is enabled. */
+  isAgent?: boolean;
   agentRole?: string;
   stats?: {
     photoCount: number;

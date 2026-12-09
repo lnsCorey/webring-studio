@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'self';"
+  />
+  <title>Welcome to Webring Studio</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #090d16;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      opacity: 0;
+      transition: opacity 0.35s ease-out;
+    }
+    body.visible { opacity: 1; }
+    body.closing { opacity: 0; transition: opacity 0.22s ease-in; }
+
+    .card {
+      position: relative;
+      width: 100%;
+      max-width: 560px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(51, 65, 85, 0.85);
+      border-radius: 18px;
+      padding: 24px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .close-btn {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      width: 30px;
+      height: 30px;
+      border: 1px solid rgba(71, 85, 105, 0.7);
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #cbd5e1;
+      font-size: 16px;
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .close-btn:hover { background: rgba(51, 65, 85, 0.8); color: #ffffff; }
+    .close-btn:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand img {
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+    .brand h1 .accent {
+      background: linear-gradient(90deg, #818cf8, #22d3ee);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .brand p {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: #94a3b8;
+    }
+
+    .items {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .item {
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: rgba(2, 6, 23, 0.65);
+      border: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .item.highlight {
+      border-color: rgba(34, 211, 238, 0.45);
+      background: rgba(8, 145, 178, 0.1);
+    }
+    .icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+      font-size: 14px;
+    }
+    .icon-key { background: rgba(34, 211, 238, 0.16); color: #67e8f9; }
+    .icon-wiz { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+    .icon-gh  { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+    .icon-ai  { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; }
+
+    .item h2 {
+      margin: 0 0 2px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f1f5f9;
+    }
+    .item p {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.48;
+      color: #cbd5e1;
+    }
+
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 4px;
+    }
+    .note {
+      margin: 0;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+    .btn-primary {
+      appearance: none;
+      border: 0;
+      border-radius: 11px;
+      padding: 10px 18px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffffff;
+      background: linear-gradient(90deg, #4f46e5, #0891b2);
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(79, 70, 229, 0.35);
+      transition: filter 0.15s ease, transform 0.1s ease;
+    }
+    .btn-primary:hover { filter: brightness(1.1); }
+    .btn-primary:active { transform: translateY(1px); }
+    .btn-primary:focus-visible {
+      outline: 2px solid #67e8f9;
+      outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      body, body.closing, .btn-primary { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card" aria-labelledby="welcome-heading">
+    <button id="close-btn" type="button" class="close-btn" aria-label="Close welcome screen" title="Close (Esc)">&times;</button>
+    <header class="brand">
+      <img src="splash-logo.png" alt="" aria-hidden="true" />
+      <div>
+        <h1 id="welcome-heading">Welcome to <span class="accent">Webring Studio</span></h1>
+        <p>A quick heads-up before we finish setting up your workspace</p>
+      </div>
+    </header>
+
+    <ul class="items">
+      <li class="item highlight">
+        <span class="icon icon-key" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+        </span>
+        <div>
+          <h2>Next step: OS Keychain permission prompt</h2>
+          <p>
+            When you continue, your operating system will ask to unlock or allow Keychain access.
+            Webring Studio uses your system keychain to securely store your private identity keys
+            and publishing credentials locally — never in plaintext.
+          </p>
+        </div>
+      </li>
+
+      <li class="item">
+        <span class="icon icon-wiz" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+        </span>
+        <div>
+          <h2>Guided Setup Wizard for every new Persona</h2>
+          <p>
+            Whenever you create a new Persona, Webring Studio launches a guided Setup Wizard to
+            walk you through configuring your site and publishing for the first time.
+          </p>
+        </div>
+      </li>
+
+      <li class="item">
+        <span class="icon icon-gh" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+        </span>
+        <div>
+          <h2>Recommended host: GitHub Pages</h2>
+          <p>
+            We recommend <strong>GitHub Pages</strong> as your free, reliable host of choice for
+            your personal social media space — the Setup Wizard includes one-click GitHub login
+            and automatic publishing.
+          </p>
+        </div>
+      </li>
+
+      <li class="item">
+        <span class="icon icon-ai" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+        </span>
+        <div>
+          <h2>Stuck on setup? Ask an AI chatbot</h2>
+          <p>
+            If you run into any questions about GitHub Pages, custom domains, or hosting, ask your
+            favorite AI chatbot (like Claude, ChatGPT, or Gemini) for step-by-step help — or check
+            the built-in Help &amp; Deploy Guide anytime.
+          </p>
+        </div>
+      </li>
+    </ul>
+
+    <footer class="footer">
+      <p class="note">You’ll only see this welcome message once.</p>
+      <button id="continue-btn" type="button" class="btn-primary">
+        Continue to Keychain &amp; Studio &rarr;
+      </button>
+    </footer>
+  </main>
+
+  <script src="first-launch-welcome.js" defer></script>
+</body>
+</html>

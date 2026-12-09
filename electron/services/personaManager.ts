@@ -270,6 +270,7 @@ export class PersonaManager {
         did: p.did,
         avatarUrl: p.avatarUrl,
         theme: p.theme,
+        ...(p.isAgent ? { isAgent: true } : {}),
         dbFileName: record.dbFileName,
         mediaDirName: record.mediaDirName,
         createdAt: record.createdAt,

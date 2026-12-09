@@ -714,6 +714,7 @@ export class RingCrawler {
           pinnedPublicKeyPem: pinnedKeyToSave || undefined,
           keyStatus,
           lastCrawledAt: crawledAt,
+          lastPublishedAt: manifest.updatedAt,
         });
         if (!fetchBaseOverride && Array.isArray(profile.mirrorUrls)) {
           this.db.setFriendMirrorUrls(normalizedFriendUrl, profile.mirrorUrls);
