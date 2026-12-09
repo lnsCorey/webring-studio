@@ -33,6 +33,7 @@ import {
 } from './WorkspacesManagerPanel';
 import { SiteDesignPanel } from './SiteDesignPanel';
 import { ItemEdit, ItemEditor } from './ItemEditor';
+import { matchesFeedSearch } from './studioFilters';
 import { HorizontalTabs } from './HorizontalTabs';
 import { Modal } from './Modal';
 import { DataSettingsApi, DataSettingsView } from './DataSettingsView';
@@ -147,6 +148,7 @@ import {
   Radio,
   RefreshCw,
   Repeat2,
+  Search,
   Server,
   ShieldCheck,
   Sliders,
@@ -488,14 +490,28 @@ function formatBytes(bytes: number): string {
 }
 
 function formatRelativeTime(iso: string): string {
-  const seconds = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const seconds = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (seconds < 60) return 'just now';
-  const minutes = Math.round(seconds / 60);
+  const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+  const weeks = Math.floor(days / 7);
+  if (days < 30) return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
+  const months = Math.max(1, Math.floor(days / 30));
+  if (days < 365) return `${months} ${months === 1 ? 'month' : 'months'} ago`;
+  const years = Math.max(1, Math.floor(days / 365));
+  return `${years} ${years === 1 ? 'year' : 'years'} ago`;
+}
+
+function formatFullLocalTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
 
 // A per-publish query string makes the browser and any CDN treat the page as new, so it shows the latest publish
@@ -593,6 +609,7 @@ declare global {
         /** The live preview page, served from the loopback preview server. */
         previewUrl?: string;
         savedPosts?: SavedPostView[];
+        viewedFeedUrls?: string[];
         feedRetentionDays?: number;
         friendNotices?: FriendNoticeView[];
         friendSyncNotices?: FriendSyncNoticeView[];
@@ -716,6 +733,7 @@ declare global {
       updateItem: (itemId: string, updates: ItemEdit) => Promise<SharedItem>;
       savePost: (canonicalUrl: string) => Promise<SavedPostView>;
       unsavePost: (savedId: string) => Promise<unknown>;
+      setFeedItemViewed?: (canonicalUrl: string, viewed: boolean) => Promise<{ canonicalUrl: string; viewed: boolean }>;
       getFeedAlbumPhotos: (albumUrl: string) => Promise<NetworkFeedEntry[]>;
       markFeedAlbumSeen: (albumUrl: string) => Promise<{ ok: true }>;
       updateSavedNote: (savedId: string, note: string) => Promise<unknown>;
@@ -1219,6 +1237,9 @@ export const App: React.FC = () => {
   const [networkFeed, setNetworkFeed] = useState<NetworkFeedEntry[]>([]);
   const [openFeedAlbum, setOpenFeedAlbum] = useState<{ album: NetworkFeedEntry; photos: NetworkFeedEntry[] } | null>(null);
   const [savedPosts, setSavedPosts] = useState<SavedPostView[]>([]);
+  const [viewedFeedUrls, setViewedFeedUrls] = useState<Set<string>>(new Set());
+  const [expandedViewedUrls, setExpandedViewedUrls] = useState<Set<string>>(new Set());
+  const [feedSearchQuery, setFeedSearchQuery] = useState('');
   const [feedRetentionDays, setFeedRetentionDays] = useState(90);
   const [friendNotices, setFriendNotices] = useState<FriendNoticeView[]>([]);
   const [friendSyncNotices, setFriendSyncNotices] = useState<FriendSyncNoticeView[]>([]);
@@ -1866,6 +1887,7 @@ export const App: React.FC = () => {
     setAllEndorsements(data.allEndorsements || []);
     setNetworkFeed(data.networkFeed || []);
     setSavedPosts(data.savedPosts || []);
+    setViewedFeedUrls(new Set(data.viewedFeedUrls || []));
     if (typeof data.feedRetentionDays === 'number') setFeedRetentionDays(data.feedRetentionDays);
     setFriendNotices(data.friendNotices || []);
     setFriendSyncNotices(data.friendSyncNotices || []);
@@ -3727,10 +3749,53 @@ export const App: React.FC = () => {
             : [...networkFeed, ...myFeedEntries]
   ).filter((entry) => entry.entryType !== 'comment');
   const rankedVisibleFeed = rankFeedEntries(rawVisibleFeed, rankingContext, feedRanking);
-  const visibleFeed = rankedVisibleFeed.map((r) => r.entry);
+  const allScopedFeed = rankedVisibleFeed.map((r) => r.entry);
+  const trimmedFeedSearch = feedSearchQuery.trim();
+  const visibleFeed = trimmedFeedSearch
+    ? allScopedFeed.filter((entry) => {
+        const peerComments = networkFeed.filter(
+          (c) => c.entryType === 'comment' && c.targetUrl === entry.canonicalUrl
+        );
+        const myComments = (bundle?.items.items || [])
+          .filter((c) => c.type === 'comment' && c.targetUrl === entry.canonicalUrl)
+          .map((c) => ({ commentary: c.commentary, friendName: bundle?.profile.displayName || '' }));
+        return matchesFeedSearch(entry, trimmedFeedSearch, [...peerComments, ...myComments]);
+      })
+    : allScopedFeed;
   const scoreBreakdownById = new Map(rankedVisibleFeed.map((r) => [r.entry.id, r.breakdown]));
 
   const savedByUrl = new Map(savedPosts.map((s) => [s.canonicalUrl, s]));
+
+  const handleToggleFeedViewed = async (canonicalUrl: string, viewed: boolean) => {
+    setViewedFeedUrls((prev) => {
+      const next = new Set(prev);
+      if (viewed) next.add(canonicalUrl);
+      else next.delete(canonicalUrl);
+      return next;
+    });
+    if (viewed) {
+      setExpandedViewedUrls((prev) => {
+        if (!prev.has(canonicalUrl)) return prev;
+        const next = new Set(prev);
+        next.delete(canonicalUrl);
+        return next;
+      });
+    }
+    try {
+      await window.studioApi?.setFeedItemViewed?.(canonicalUrl, viewed);
+    } catch {
+      // Keep UI responsive; next refresh will reconcile with SQLite
+    }
+  };
+
+  const handleToggleExpandViewed = (canonicalUrl: string) => {
+    setExpandedViewedUrls((prev) => {
+      const next = new Set(prev);
+      if (next.has(canonicalUrl)) next.delete(canonicalUrl);
+      else next.add(canonicalUrl);
+      return next;
+    });
+  };
 
   const handleToggleSaved = async (entry: NetworkFeedEntry) => {
     if (!window.studioApi) return;
@@ -6324,11 +6389,39 @@ export const App: React.FC = () => {
               </div>
 
               {feedScope !== 'saved' && (
-                <FeedRankingControls config={feedRanking} onChange={handleUpdateFeedRanking} />
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search
+                      aria-hidden="true"
+                      className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                    />
+                    <input
+                      type="search"
+                      aria-label="Search Neighborhood Feed posts, bodies, authors, tags, and replies"
+                      value={feedSearchQuery}
+                      onChange={(e) => setFeedSearchQuery(e.target.value)}
+                      placeholder="Search feed posts, body text, authors, tags, or replies…"
+                      className="w-full pl-10 pr-20 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    />
+                    {feedSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setFeedSearchQuery('')}
+                        aria-label="Clear feed search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 hover:text-white"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <FeedRankingControls config={feedRanking} onChange={handleUpdateFeedRanking} />
+                </div>
               )}
 
               <p className="text-xs text-slate-400">
-                Showing {visibleFeed.length} entr{visibleFeed.length === 1 ? 'y' : 'ies'} from{' '}
+                Showing {visibleFeed.length}
+                {trimmedFeedSearch ? ` of ${allScopedFeed.length}` : ''} entr
+                {visibleFeed.length === 1 ? 'y' : 'ies'} from{' '}
                 {new Set(visibleFeed.map((e) => e.friendSiteUrl)).size} site(s)
                 {feedExclusions.muted + feedExclusions.blocked > 0 &&
                   ` · ${feedExclusions.muted + feedExclusions.blocked} hidden (muted ${feedExclusions.muted}, blocked ${feedExclusions.blocked})`}
@@ -6387,7 +6480,21 @@ export const App: React.FC = () => {
               ) : visibleFeed.length === 0 ? (
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
                   <Radio className="w-10 h-10 text-indigo-400 mx-auto" />
-                  {feedScope === 'me' ? (
+                  {trimmedFeedSearch ? (
+                    <>
+                      <h3 className="font-bold text-base">No matching posts</h3>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        No feed items matched &ldquo;{trimmedFeedSearch}&rdquo; in their title, body, tags, or replies.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setFeedSearchQuery('')}
+                        className="mt-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                      >
+                        Clear search
+                      </button>
+                    </>
+                  ) : feedScope === 'me' ? (
                     <>
                       <h3 className="font-bold text-base">You haven't posted yet</h3>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
@@ -6439,6 +6546,66 @@ export const App: React.FC = () => {
                       const myComments = bundle.items.items.filter(
                         (c) => c.type === 'comment' && c.targetUrl === entry.canonicalUrl
                       );
+                      const isViewed = viewedFeedUrls.has(entry.canonicalUrl);
+                      const isCollapsed = isViewed && !expandedViewedUrls.has(entry.canonicalUrl);
+                      const relAge = formatRelativeTime(entry.createdAt);
+                      const fullAge = formatFullLocalTime(entry.createdAt);
+                      const displayTitle =
+                        entry.title?.trim() ||
+                        entry.commentary?.trim().split('\n')[0]?.slice(0, 80) ||
+                        `${entry.friendName} (${entry.entryType})`;
+
+                      if (isCollapsed) {
+                        return (
+                          <div
+                            key={entry.id}
+                            className="bg-slate-900/60 border border-slate-800/80 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleToggleExpandViewed(entry.canonicalUrl)}
+                              aria-expanded={false}
+                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+                              title="Expand viewed item"
+                            >
+                              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-300 shrink-0" />
+                              <span className="text-xs font-semibold text-slate-300 group-hover:text-white truncate">
+                                {displayTitle}
+                              </span>
+                              <span className="text-[11px] text-slate-400 shrink-0 hidden sm:inline">
+                                · {entry.friendName}
+                              </span>
+                              {relAge && (
+                                <time
+                                  dateTime={entry.createdAt}
+                                  title={fullAge}
+                                  className="text-[11px] text-slate-400 shrink-0"
+                                >
+                                  · {relAge}
+                                </time>
+                              )}
+                            </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleExpandViewed(entry.canonicalUrl)}
+                                className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 px-2 py-0.5 rounded-lg bg-slate-800/80 hover:bg-slate-800"
+                              >
+                                Expand
+                              </button>
+                              <label className="inline-flex items-center gap-1.5 min-h-6 px-2 py-0.5 rounded-lg text-xs text-slate-300 hover:text-white cursor-pointer select-none">
+                                <span>Viewed</span>
+                                <input
+                                  type="checkbox"
+                                  checked={isViewed}
+                                  onChange={(e) => void handleToggleFeedViewed(entry.canonicalUrl, e.target.checked)}
+                                  className="accent-indigo-500 w-4 h-4"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div
@@ -6461,6 +6628,15 @@ export const App: React.FC = () => {
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-bold text-sm">{entry.friendName}</span>
+                                    {relAge && (
+                                      <time
+                                        dateTime={entry.createdAt}
+                                        title={fullAge}
+                                        className="text-[11px] text-slate-400"
+                                      >
+                                        · {relAge}
+                                      </time>
+                                    )}
                                     {entry.isMine ? (
                                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">
                                         You
@@ -6533,6 +6709,27 @@ export const App: React.FC = () => {
                               >
                                 {entry.entryType === 'post' ? '📝 Wall Post' : entry.entryType}
                               </span>
+                              {isViewed && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExpandViewed(entry.canonicalUrl)}
+                                  className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700"
+                                >
+                                  Collapse
+                                </button>
+                              )}
+                              <label
+                                className="inline-flex items-center gap-1.5 min-h-6 px-2 py-0.5 rounded-lg text-xs text-slate-300 hover:text-white cursor-pointer select-none"
+                                title={isViewed ? 'Uncheck to mark unread' : 'Mark as viewed and minimize'}
+                              >
+                                <span>Viewed</span>
+                                <input
+                                  type="checkbox"
+                                  checked={isViewed}
+                                  onChange={(e) => void handleToggleFeedViewed(entry.canonicalUrl, e.target.checked)}
+                                  className="accent-indigo-500 w-4 h-4"
+                                />
+                              </label>
                               </div>
                             </div>
 
@@ -6703,9 +6900,13 @@ export const App: React.FC = () => {
                                     <span className="font-bold text-indigo-300">
                                       {c.friendName} ({c.friendSiteUrl})
                                     </span>
-                                    <span className="text-[10px] text-slate-400">
-                                      {new Date(c.createdAt).toLocaleDateString()}
-                                    </span>
+                                    <time
+                                      dateTime={c.createdAt}
+                                      title={formatFullLocalTime(c.createdAt)}
+                                      className="text-[11px] text-slate-400 shrink-0"
+                                    >
+                                      {formatRelativeTime(c.createdAt)}
+                                    </time>
                                   </div>
                                   <div
                                     className="studio-prose text-xs text-slate-200"
@@ -6722,9 +6923,13 @@ export const App: React.FC = () => {
                                     <span className="font-bold text-emerald-300">
                                       {bundle.profile.displayName} (You)
                                     </span>
-                                    <span className="text-[10px] text-slate-400">
-                                      {new Date(c.createdAt).toLocaleDateString()}
-                                    </span>
+                                    <time
+                                      dateTime={c.createdAt}
+                                      title={formatFullLocalTime(c.createdAt)}
+                                      className="text-[11px] text-slate-400 shrink-0"
+                                    >
+                                      {formatRelativeTime(c.createdAt)}
+                                    </time>
                                   </div>
                                   <div
                                     className="studio-prose text-xs text-slate-200"

@@ -882,6 +882,7 @@ function registerIpcHandlers() {
         ctx.siteGenerator.buildStandaloneProfileHtml(publishedBundle, { preview: true })
       ),
       savedPosts: ctx.db.getSavedPosts(),
+      viewedFeedUrls: ctx.db.getViewedFeedUrls(),
       feedRetentionDays: ctx.db.getFeedRetentionDays(),
       friendNotices: ctx.db.getFriendNotices(),
       friendSyncNotices: ctx.db.getFriendSyncNotices(),
@@ -895,10 +896,14 @@ function registerIpcHandlers() {
     };
   });
 
-  // Saved posts and the feed window (both local only)
+  // Saved posts, viewed feed items, and the feed window (all local only)
   ipcMain.handle('studio:save-post', async (_e, canonicalUrl: string) => {
     const ctx = personaManager.getActiveContext();
     return savePost(ctx.db, ctx.mediaLibrary, String(canonicalUrl));
+  });
+  ipcMain.handle('studio:set-feed-item-viewed', (_e, canonicalUrl: string, viewed: boolean) => {
+    const ctx = personaManager.getActiveContext();
+    return ctx.db.setFeedItemViewed(String(canonicalUrl || ''), Boolean(viewed));
   });
   ipcMain.handle('studio:get-feed-album-photos', (_e, albumUrl: string) => {
     const ctx = personaManager.getActiveContext();
