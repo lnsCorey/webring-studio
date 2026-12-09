@@ -2,6 +2,45 @@ import type { EndorsementItem, SharedItem, SharedItemType } from '../shared/sche
 
 export type ItemFilterType = 'all' | SharedItemType;
 
+export interface SearchableFeedEntry {
+  title?: string;
+  commentary?: string;
+  friendName?: string;
+  friendSiteUrl?: string;
+  tags?: string[];
+  targetUrl?: string;
+}
+
+/**
+ * Matches a Neighborhood Feed entry (and any threaded comments under it) against a
+ * space-separated search query (all tokens must match, case-insensitive).
+ */
+export function matchesFeedSearch(
+  entry: SearchableFeedEntry,
+  searchQuery: string,
+  comments: Array<{ commentary?: string; friendName?: string }> = []
+): boolean {
+  const tokens = searchQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = [
+    entry.title,
+    entry.commentary,
+    entry.friendName,
+    entry.friendSiteUrl,
+    entry.targetUrl,
+    ...(entry.tags || []),
+    ...comments.flatMap((c) => [c.commentary, c.friendName]),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return tokens.every((tok) => haystack.includes(tok));
+}
+
 /**
  * Filters Posts, Likes, Shares, Recommendations & Comments by type and keyword search,
  * returning them in reverse-chronological order (newest first).

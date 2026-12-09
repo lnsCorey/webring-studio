@@ -1366,6 +1366,11 @@ export class StudioDatabase {
         verified_signature INTEGER NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS feed_viewed_items (
+        canonical_url TEXT PRIMARY KEY,
+        viewed_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS site_keys (
         site_url TEXT PRIMARY KEY,
         did TEXT NOT NULL DEFAULT '',
@@ -6949,6 +6954,32 @@ export class StudioDatabase {
   }
 
   /** The main feed: posts, endorsements and album cards. An album's photos are in getFeedAlbumPhotos. */
+  /** Local-only list of Neighborhood Feed canonicalUrls marked as Viewed by the user. */
+  public getViewedFeedUrls(): string[] {
+    const rows = this.db
+      .prepare('SELECT canonical_url FROM feed_viewed_items ORDER BY viewed_at DESC')
+      .all() as Array<{ canonical_url: string }>;
+    return rows.map((r) => String(r.canonical_url));
+  }
+
+  /** Marks or unmarks a Neighborhood Feed item (post, comment, album, etc.) as viewed in SQLite. */
+  public setFeedItemViewed(canonicalUrl: string, viewed: boolean): { canonicalUrl: string; viewed: boolean } {
+    const key = String(canonicalUrl || '').trim();
+    if (!key) return { canonicalUrl: '', viewed: false };
+    if (viewed) {
+      this.db
+        .prepare(
+          `INSERT INTO feed_viewed_items (canonical_url, viewed_at)
+           VALUES (?, ?)
+           ON CONFLICT(canonical_url) DO UPDATE SET viewed_at = excluded.viewed_at`
+        )
+        .run(key, new Date().toISOString());
+      return { canonicalUrl: key, viewed: true };
+    }
+    this.db.prepare('DELETE FROM feed_viewed_items WHERE canonical_url = ?').run(key);
+    return { canonicalUrl: key, viewed: false };
+  }
+
   public getNetworkFeed(): NetworkFeedEntry[] {
     const rows = this.db
       .prepare("SELECT * FROM network_feed WHERE entry_type != 'photo' ORDER BY created_at DESC LIMIT 200")

@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld('studioApi', {
   markFeedAlbumSeen: (albumUrl: string) => ipcRenderer.invoke('studio:mark-feed-album-seen', albumUrl),
   unsavePost: (savedId: string) => ipcRenderer.invoke('studio:unsave-post', savedId),
   updateSavedNote: (savedId: string, note: string) => ipcRenderer.invoke('studio:saved-note', savedId, note),
+  setFeedItemViewed: (canonicalUrl: string, viewed: boolean) =>
+    ipcRenderer.invoke('studio:set-feed-item-viewed', canonicalUrl, viewed),
   setFeedRetention: (days: number) => ipcRenderer.invoke('studio:set-feed-retention', days),
   updateItem: (itemId: string, updates: unknown) => ipcRenderer.invoke('studio:update-item', itemId, updates),
   addFriend: (input: unknown) => ipcRenderer.invoke('studio:add-friend', input),
