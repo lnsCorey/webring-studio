@@ -55,6 +55,23 @@ contextBridge.exposeInMainWorld('studioApi', {
     ipcRenderer.invoke('studio:launch-fresh-sandbox', options),
   previewFirstLaunchWelcome: () => ipcRenderer.invoke('studio:preview-first-launch-welcome'),
   quitAndCleanSandbox: () => ipcRenderer.invoke('studio:quit-and-clean-sandbox'),
+  listSiteThemes: () => ipcRenderer.invoke('studio:list-site-themes'),
+  saveSiteTheme: (input: {
+    id?: string;
+    name: string;
+    description?: string;
+    author?: string;
+    appearance: Record<string, unknown>;
+  }) => ipcRenderer.invoke('studio:save-site-theme', input),
+  deleteSiteTheme: (themeId: string) => ipcRenderer.invoke('studio:delete-site-theme', themeId),
+  exportSiteTheme: (input: {
+    name: string;
+    description?: string;
+    author?: string;
+    appearance: Record<string, unknown>;
+  }) => ipcRenderer.invoke('studio:export-site-theme', input),
+  importSiteTheme: (options?: { saveToLibrary?: boolean }) =>
+    ipcRenderer.invoke('studio:import-site-theme', options),
   setFeedRetention: (days: number) => ipcRenderer.invoke('studio:set-feed-retention', days),
   updateItem: (itemId: string, updates: unknown) => ipcRenderer.invoke('studio:update-item', itemId, updates),
   addFriend: (input: unknown) => ipcRenderer.invoke('studio:add-friend', input),

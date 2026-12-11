@@ -810,6 +810,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                   >
                                     {friend.displayName}
                                   </button>
+                                  {friend.isAgent && (
+                                    <span
+                                      role="note"
+                                      aria-label="Agent-managed persona"
+                                      title="This persona is managed by an AI agent"
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 shrink-0"
+                                    >
+                                      <Bot className="w-2.5 h-2.5" aria-hidden="true" />
+                                      <span>Agent</span>
+                                    </span>
+                                  )}
                                   {row.inCircle && (
                                     <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
                                       Circle

@@ -715,6 +715,7 @@ export class RingCrawler {
           keyStatus,
           lastCrawledAt: crawledAt,
           lastPublishedAt: manifest.updatedAt,
+          isAgent: Boolean(profile.isAgent),
         });
         if (!fetchBaseOverride && Array.isArray(profile.mirrorUrls)) {
           this.db.setFriendMirrorUrls(normalizedFriendUrl, profile.mirrorUrls);

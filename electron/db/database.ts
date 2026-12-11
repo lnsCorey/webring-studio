@@ -1666,7 +1666,10 @@ export class StudioDatabase {
       ['avatar_url', "TEXT NOT NULL DEFAULT ''"],
       ['tagline', "TEXT NOT NULL DEFAULT ''"],
     ]);
-    addColumns('friends', [['last_published_at', 'TEXT']]);
+    addColumns('friends', [
+      ['last_published_at', 'TEXT'],
+      ['is_agent', 'INTEGER NOT NULL DEFAULT 0'],
+    ]);
     addColumns('profile', [['is_agent', 'INTEGER NOT NULL DEFAULT 0']]);
 
     // Site Design: look & feel options and the page's content blocks (JSON; empty = defaults)
@@ -4631,6 +4634,7 @@ export class StudioDatabase {
       relationship: JSON.parse(String(r.relationship_json || '["friend"]')),
       visibility: (r.visibility === 'public' ? 'public' : 'private') as FriendVisibility,
       inCircle: Number(r.in_circle || 0) === 1,
+      ...(Number(r.is_agent || 0) === 1 ? { isAgent: true } : {}),
       pinnedPublicKeyPem: r.pinned_public_key_pem ? String(r.pinned_public_key_pem) : undefined,
       keyStatus: (r.key_status === 'pinned' || r.key_status === 'changed'
         ? r.key_status
@@ -4670,6 +4674,8 @@ export class StudioDatabase {
     lastCrawledAt?: string;
     /** Set only by the crawler from the verified manifest.updatedAt. */
     lastPublishedAt?: string;
+    /** Set by the crawler from the verified profile.isAgent flag. */
+    isAgent?: boolean;
   }): FriendConnection {
     const normalizedUrl = normalizeSiteUrl(input.siteUrl);
     const did = input.did || siteUrlToDidWeb(normalizedUrl);
@@ -4693,7 +4699,8 @@ export class StudioDatabase {
             pinned_public_key_pem = COALESCE(NULLIF(?, ''), pinned_public_key_pem),
             key_status = COALESCE(?, key_status),
             last_crawled_at = COALESCE(?, last_crawled_at),
-            last_published_at = COALESCE(?, last_published_at)
+            last_published_at = COALESCE(?, last_published_at),
+            is_agent = COALESCE(?, is_agent)
           WHERE id = ?`
         )
         .run(
@@ -4708,6 +4715,7 @@ export class StudioDatabase {
           input.keyStatus ?? null,
           input.lastCrawledAt ?? null,
           input.lastPublishedAt ?? null,
+          input.isAgent !== undefined ? (input.isAgent ? 1 : 0) : null,
           existing.id
         );
       return this.getFriendById(existing.id)!;
@@ -4716,8 +4724,8 @@ export class StudioDatabase {
     const id = `friend-${crypto.randomBytes(4).toString('hex')}`;
     this.db
       .prepare(
-        `INSERT INTO friends (id, site_url, did, display_name, handle, avatar_url, bio, relationship_json, visibility, pinned_public_key_pem, key_status, last_crawled_at, last_published_at, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO friends (id, site_url, did, display_name, handle, avatar_url, bio, relationship_json, visibility, pinned_public_key_pem, key_status, last_crawled_at, last_published_at, is_agent, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -4733,6 +4741,7 @@ export class StudioDatabase {
         input.keyStatus || (input.pinnedPublicKeyPem ? 'pinned' : 'unverified'),
         input.lastCrawledAt ?? null,
         input.lastPublishedAt ?? null,
+        input.isAgent ? 1 : 0,
         now
       );
     this.db.prepare('DELETE FROM friend_notices WHERE site_url = ?').run(normalizedUrl);
@@ -7388,6 +7397,7 @@ export class StudioDatabase {
             bio: f.bio,
             relationship: publishSettings?.stripRelationshipTags !== false ? [] : f.relationship,
             visibility: f.visibility,
+            ...(f.isAgent ? { isAgent: true } : {}),
             addedAt: f.addedAt,
           }))
       : [];
