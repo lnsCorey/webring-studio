@@ -15,7 +15,9 @@ import {
   PersonaSummary,
   ProfileDocument,
   ProfileTheme,
+  SavedSiteTheme,
   SharedItem,
+  SiteThemePackage,
   SharedItemType,
   siteUrlToDidWeb,
   UpdateWorkspaceInput,
@@ -38,6 +40,19 @@ import { HorizontalTabs } from './HorizontalTabs';
 import { Modal } from './Modal';
 import { DatabaseStatusView, DataSettingsApi, DataSettingsView } from './DataSettingsView';
 import { DashboardView } from './DashboardView';
+import { StudioThemesView } from './StudioThemesView';
+import {
+  applyStudioThemeToDocument,
+  deleteCustomStudioTheme,
+  loadCustomStudioThemes,
+  loadSavedStudioThemeSelection,
+  persistCustomStudioThemes,
+  resolveEffectiveStudioTheme,
+  saveCustomStudioTheme,
+  saveStudioThemeSelection,
+  StudioThemeDefinition,
+  StudioThemeSelection,
+} from './studioThemes';
 import {
   LAST_TAB_STORAGE_KEY,
   resolveInitialStudioTab,
@@ -153,6 +168,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  Palette,
   Plus,
   Radio,
   RefreshCw,
@@ -747,6 +763,30 @@ declare global {
       launchFreshSandbox?: (options?: { includeWelcome?: boolean }) => Promise<{ ok: boolean; sandboxDir: string }>;
       previewFirstLaunchWelcome?: () => Promise<{ ok: boolean }>;
       quitAndCleanSandbox?: () => Promise<{ ok: boolean; error?: string }>;
+      listSiteThemes?: () => Promise<{ builtIn: SavedSiteTheme[]; custom: SavedSiteTheme[] }>;
+      saveSiteTheme?: (input: {
+        id?: string;
+        name: string;
+        description?: string;
+        author?: string;
+        appearance: Record<string, unknown>;
+      }) => Promise<{ ok: boolean; saved: SavedSiteTheme; builtIn: SavedSiteTheme[]; custom: SavedSiteTheme[] }>;
+      deleteSiteTheme?: (themeId: string) => Promise<{ ok: boolean; builtIn: SavedSiteTheme[]; custom: SavedSiteTheme[] }>;
+      exportSiteTheme?: (input: {
+        name: string;
+        description?: string;
+        author?: string;
+        appearance: Record<string, unknown>;
+      }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string }>;
+      importSiteTheme?: (options?: { saveToLibrary?: boolean }) => Promise<{
+        ok: boolean;
+        canceled?: boolean;
+        error?: string;
+        theme?: SiteThemePackage;
+        saved?: SavedSiteTheme | null;
+        builtIn?: SavedSiteTheme[];
+        custom?: SavedSiteTheme[];
+      }>;
       getFeedAlbumPhotos: (albumUrl: string) => Promise<NetworkFeedEntry[]>;
       markFeedAlbumSeen: (albumUrl: string) => Promise<{ ok: true }>;
       updateSavedNote: (savedId: string, note: string) => Promise<unknown>;
@@ -1152,6 +1192,7 @@ const ALL_STUDIO_TABS = [
   'mcp',
   'help',
   'data',
+  'studio-themes',
   'advanced',
   'federation',
 ] as const;
@@ -1211,40 +1252,70 @@ export const App: React.FC = () => {
   });
   const [sandboxIncludeWelcome, setSandboxIncludeWelcome] = useState(true);
   const [launchingSandbox, setLaunchingSandbox] = useState(false);
-  const [appTheme, setAppTheme] = useState<'dark' | 'light' | 'system'>(() => {
-    try {
-      const saved = window.localStorage.getItem('webring-studio-theme');
-      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
-    } catch {
-      // ignore storage errors
-    }
-    return 'dark';
-  });
+  const [studioThemeSelection, setStudioThemeSelection] = useState<StudioThemeSelection>(
+    loadSavedStudioThemeSelection
+  );
+  const [customStudioThemes, setCustomStudioThemes] = useState<StudioThemeDefinition[]>(
+    loadCustomStudioThemes
+  );
+  const [liveStudioThemeOverride, setLiveStudioThemeOverride] = useState<StudioThemeDefinition | null>(
+    null
+  );
+  const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() =>
+    Boolean(window.matchMedia?.('(prefers-color-scheme: light)').matches)
+  );
+  const activeStudioTheme =
+    liveStudioThemeOverride ||
+    resolveEffectiveStudioTheme(studioThemeSelection, customStudioThemes, systemPrefersLight);
+
   useEffect(() => {
-    const apply = () => {
-      const resolved =
-        appTheme === 'system'
-          ? window.matchMedia?.('(prefers-color-scheme: light)').matches
-            ? 'light'
-            : 'dark'
-          : appTheme;
-      document.documentElement.dataset.theme = resolved;
-    };
-    apply();
-    try {
-      window.localStorage.setItem('webring-studio-theme', appTheme);
-    } catch {
-      // ignore
-    }
-    void window.studioApi?.setAppTheme?.(appTheme);
-    if (appTheme !== 'system' || !window.matchMedia) return;
+    applyStudioThemeToDocument(activeStudioTheme);
+    saveStudioThemeSelection(studioThemeSelection);
+    void window.studioApi?.setAppTheme?.(
+      studioThemeSelection === 'system' ? 'system' : activeStudioTheme.baseMode
+    );
+  }, [activeStudioTheme, studioThemeSelection]);
+
+  useEffect(() => {
+    if (!window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: light)');
-    const onChange = () => apply();
+    const onChange = () => setSystemPrefersLight(mq.matches);
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
-  }, [appTheme]);
-  const cycleAppTheme = () =>
-    setAppTheme((prev) => (prev === 'dark' ? 'light' : prev === 'light' ? 'system' : 'dark'));
+  }, []);
+
+  const handleSelectStudioTheme = (next: StudioThemeSelection) => {
+    setLiveStudioThemeOverride(null);
+    setStudioThemeSelection(next);
+  };
+
+  const handleSaveCustomStudioTheme = (
+    input: Omit<StudioThemeDefinition, 'id' | 'builtIn'> & { id?: string }
+  ) => {
+    const { saved, list } = saveCustomStudioTheme(customStudioThemes, input);
+    setCustomStudioThemes(list);
+    persistCustomStudioThemes(list);
+    setLiveStudioThemeOverride(null);
+    setStudioThemeSelection(saved.id);
+    notify(`Saved Studio theme "${saved.name}".`);
+  };
+
+  const handleDeleteCustomStudioTheme = (id: string) => {
+    const next = deleteCustomStudioTheme(customStudioThemes, id);
+    setCustomStudioThemes(next);
+    persistCustomStudioThemes(next);
+    if (studioThemeSelection === id) {
+      setStudioThemeSelection('webring-dark');
+    }
+    setLiveStudioThemeOverride(null);
+  };
+
+  const cycleAppTheme = () => {
+    setLiveStudioThemeOverride(null);
+    setStudioThemeSelection((prev) =>
+      prev === 'webring-dark' ? 'webring-light' : prev === 'webring-light' ? 'system' : 'webring-dark'
+    );
+  };
   const toggleSidebarSection = (section: SidebarSectionId) =>
     setOpenSidebarSections((prev) => ({ ...prev, [section]: !prev[section] }));
   useEffect(() => {
@@ -1260,7 +1331,7 @@ export const App: React.FC = () => {
         ? 'social'
         : activeTab === 'help'
           ? 'help'
-          : activeTab === 'data' || activeTab === 'advanced' || activeTab === 'federation'
+          : activeTab === 'data' || activeTab === 'studio-themes' || activeTab === 'advanced' || activeTab === 'federation'
             ? 'settings'
             : 'site';
     setOpenSidebarSections((prev) => (prev[section] ? prev : { ...prev, [section]: true }));
@@ -1302,6 +1373,35 @@ export const App: React.FC = () => {
   const [viewedFeedUrls, setViewedFeedUrls] = useState<Set<string>>(new Set());
   const [expandedViewedUrls, setExpandedViewedUrls] = useState<Set<string>>(new Set());
   const [feedSearchQuery, setFeedSearchQuery] = useState('');
+  const [feedFontSize, setFeedFontSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
+    try {
+      const saved = window.localStorage.getItem('webring-studio-feed-font-size');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg' || saved === 'xl') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'md';
+  });
+  const FEED_FONT_STEPS = ['sm', 'md', 'lg', 'xl'] as const;
+  const setAndPersistFeedFontSize = (next: 'sm' | 'md' | 'lg' | 'xl') => {
+    setFeedFontSize(next);
+    try {
+      window.localStorage.setItem('webring-studio-feed-font-size', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const stepFeedFontSize = (delta: -1 | 1) => {
+    const idx = FEED_FONT_STEPS.indexOf(feedFontSize);
+    const nextIdx = Math.max(0, Math.min(FEED_FONT_STEPS.length - 1, idx + delta));
+    setAndPersistFeedFontSize(FEED_FONT_STEPS[nextIdx]);
+  };
+  const feedTextClasses = {
+    sm: { title: 'text-sm', body: 'text-[13px] leading-relaxed', reply: 'text-xs leading-relaxed', author: 'text-sm' },
+    md: { title: 'text-base', body: 'text-sm leading-relaxed', reply: 'text-[13px] leading-relaxed', author: 'text-sm' },
+    lg: { title: 'text-lg', body: 'text-base leading-relaxed', reply: 'text-sm leading-relaxed', author: 'text-base' },
+    xl: { title: 'text-xl', body: 'text-lg leading-relaxed', reply: 'text-base leading-relaxed', author: 'text-base' },
+  }[feedFontSize];
   const [feedRetentionDays, setFeedRetentionDays] = useState(90);
   const [friendNotices, setFriendNotices] = useState<FriendNoticeView[]>([]);
   const [friendSyncNotices, setFriendSyncNotices] = useState<FriendSyncNoticeView[]>([]);
@@ -3857,6 +3957,27 @@ export const App: React.FC = () => {
   const scoreBreakdownById = new Map(rankedVisibleFeed.map((r) => [r.entry.id, r.breakdown]));
 
   const savedByUrl = new Map(savedPosts.map((s) => [s.canonicalUrl, s]));
+  const agentFriendUrlSet = new Set(
+    allFriends
+      .filter((f) => Boolean(f.isAgent))
+      .map((f) => String(f.siteUrl || '').trim().replace(/\/+$/, '').toLowerCase())
+  );
+  const isAgentSiteUrl = (url?: string, isMine?: boolean): boolean => {
+    if (isMine) return Boolean(bundle?.profile.isAgent);
+    const key = String(url || '').trim().replace(/\/+$/, '').toLowerCase();
+    return Boolean(key && agentFriendUrlSet.has(key));
+  };
+  const renderStudioAgentBadge = () => (
+    <span
+      role="note"
+      aria-label="Agent-managed persona"
+      title="This persona is managed by an AI agent"
+      className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 font-semibold shrink-0"
+    >
+      <Bot className="w-2.5 h-2.5" aria-hidden="true" />
+      <span>Agent</span>
+    </span>
+  );
 
   const handleToggleFeedViewed = async (canonicalUrl: string, viewed: boolean) => {
     setViewedFeedUrls((prev) => {
@@ -4019,6 +4140,12 @@ export const App: React.FC = () => {
   };
   const settingsNavItems: NavItem[] = [
     {
+      id: 'studio-themes',
+      label: 'Studio Themes',
+      icon: <Palette className="w-4 h-4 shrink-0" />,
+      badge: customStudioThemes.length > 0 ? customStudioThemes.length : undefined,
+    },
+    {
       id: 'data',
       label: 'Data',
       icon: <Database className="w-4 h-4 shrink-0" />,
@@ -4110,8 +4237,8 @@ export const App: React.FC = () => {
       <aside className="w-64 h-full bg-slate-900/90 border-r border-slate-800 flex flex-col shrink-0 overflow-hidden">
         {/* Compact Brand Header */}
         <div className="px-4 py-3 border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <img src="./logo-mark.png" alt="" className="w-8 h-8 shrink-0" />
+          <div className="flex items-center gap-3">
+            <img src="./logo-mark.png" alt="" className="w-16 h-16 shrink-0" />
             <div className="min-w-0">
               <h1 className="font-extrabold text-sm tracking-tight leading-tight">Webring Studio</h1>
               <p className="text-[10px] text-slate-400 truncate">Local SQLite • Static JSON v{WEBRING_SCHEMA_VERSION}</p>
@@ -4437,17 +4564,17 @@ export const App: React.FC = () => {
               type="button"
               onClick={cycleAppTheme}
               className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 border border-slate-700 transition"
-              title={`Theme: ${appTheme} (click to cycle Dark / Light / System)`}
-              aria-label={`Color theme: ${appTheme}. Click to switch.`}
+              title={`Theme: ${studioThemeSelection === 'system' ? 'System' : activeStudioTheme.name} (click to cycle Webring Dark / Webring Light / System)`}
+              aria-label={`Color theme: ${studioThemeSelection === 'system' ? 'System' : activeStudioTheme.name}. Click to switch.`}
             >
-              {appTheme === 'light' ? (
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-              ) : appTheme === 'system' ? (
+              {studioThemeSelection === 'system' ? (
                 <Monitor className="w-3.5 h-3.5 text-sky-400" />
+              ) : activeStudioTheme.baseMode === 'light' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
               ) : (
                 <Moon className="w-3.5 h-3.5 text-indigo-300" />
               )}
-              <span className="capitalize">{appTheme}</span>
+              <span>{studioThemeSelection === 'system' ? 'System' : activeStudioTheme.name}</span>
             </button>
             <button
               onClick={handleSyncAllFriends}
@@ -6168,6 +6295,7 @@ export const App: React.FC = () => {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <h4 className="font-bold text-sm truncate">{friend.displayName}</h4>
+                              {friend.isAgent && renderStudioAgentBadge()}
                               <button
                                 type="button"
                                 onClick={() => setEditingFriendId(friend.id)}
@@ -6666,6 +6794,41 @@ export const App: React.FC = () => {
                       <option value={0}>Forever</option>
                     </select>
                   </label>
+                  <div
+                    role="group"
+                    aria-label="Feed text size"
+                    className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 overflow-hidden text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => stepFeedFontSize(-1)}
+                      disabled={feedFontSize === 'sm'}
+                      aria-label="Decrease feed text size"
+                      title="Decrease text size"
+                      className="px-2.5 py-1.5 font-semibold text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-35 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+                    >
+                      A−
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAndPersistFeedFontSize('md')}
+                      aria-label={`Feed text size: ${feedFontSize.toUpperCase()}. Click to reset to default.`}
+                      title="Reset text size to default"
+                      className="px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-300 border-x border-slate-800 hover:bg-slate-800 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+                    >
+                      {feedFontSize}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepFeedFontSize(1)}
+                      disabled={feedFontSize === 'xl'}
+                      aria-label="Increase feed text size"
+                      title="Increase text size"
+                      className="px-2.5 py-1.5 font-semibold text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-35 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+                    >
+                      A+
+                    </button>
+                  </div>
                   <button
                     onClick={handleSyncAllFriends}
                     disabled={isSyncingFriends}
@@ -6864,6 +7027,7 @@ export const App: React.FC = () => {
                               <span className="text-[11px] text-slate-400 shrink-0 hidden sm:inline">
                                 · {entry.friendName}
                               </span>
+                              {isAgentSiteUrl(entry.friendSiteUrl, entry.isMine) && renderStudioAgentBadge()}
                               {relAge && (
                                 <time
                                   dateTime={entry.createdAt}
@@ -6903,7 +7067,7 @@ export const App: React.FC = () => {
                         >
                           <div className="space-y-2 min-w-0">
                             <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex items-start gap-3.5 min-w-0">
                                 <img
                                   src={
                                     entry.isMine && entry.friendAvatarUrl
@@ -6912,11 +7076,12 @@ export const App: React.FC = () => {
                                   }
                                   referrerPolicy="no-referrer"
                                   alt={entry.friendName}
-                                  className="w-8 h-8 rounded-full object-cover shrink-0"
+                                  className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-slate-700/80 shadow-sm bg-slate-800"
                                 />
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="font-bold text-sm">{entry.friendName}</span>
+                                    <span className={`font-bold ${feedTextClasses.author}`}>{entry.friendName}</span>
+                                    {isAgentSiteUrl(entry.friendSiteUrl, entry.isMine) && renderStudioAgentBadge()}
                                     {relAge && (
                                       <time
                                         dateTime={entry.createdAt}
@@ -7073,7 +7238,7 @@ export const App: React.FC = () => {
                               )
                             )}
 
-                            <h4 className="font-bold text-base pt-1">
+                            <h4 className={`font-bold ${feedTextClasses.title} pt-1`}>
                               {entry.entryType === 'album' ? (
                                 <button type="button" onClick={() => handleOpenFeedAlbum(entry)} className="text-left hover:text-indigo-300">
                                   {entry.title}
@@ -7085,11 +7250,11 @@ export const App: React.FC = () => {
                             {entry.entryType === 'post' || entry.entryType === 'album' ? (
                               // Posts and album descriptions are Markdown; the renderer escapes everything first
                               <div
-                                className="studio-prose text-sm text-slate-300"
+                                className={`studio-prose ${feedTextClasses.body} text-slate-300`}
                                 dangerouslySetInnerHTML={{ __html: renderMarkdown(entry.commentary) }}
                               />
                             ) : (
-                              <p className="text-sm text-slate-300 whitespace-pre-line">{entry.commentary}</p>
+                              <p className={`${feedTextClasses.body} text-slate-300 whitespace-pre-line`}>{entry.commentary}</p>
                             )}
                             {entry.entryType !== 'album' && (
                               <p className="text-xs font-mono text-indigo-400 truncate">
@@ -7183,47 +7348,69 @@ export const App: React.FC = () => {
                               {peerComments.map((c) => (
                                 <div
                                   key={c.id}
-                                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1"
+                                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-3"
                                 >
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-bold text-indigo-300">
-                                      {c.friendName} ({c.friendSiteUrl})
-                                    </span>
-                                    <time
-                                      dateTime={c.createdAt}
-                                      title={formatFullLocalTime(c.createdAt)}
-                                      className="text-[11px] text-slate-400 shrink-0"
-                                    >
-                                      {formatRelativeTime(c.createdAt)}
-                                    </time>
-                                  </div>
-                                  <div
-                                    className="studio-prose text-xs text-slate-200"
-                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  <img
+                                    src={friendAvatarSrc(c.friendAvatarUrl, c.friendSiteUrl)}
+                                    referrerPolicy="no-referrer"
+                                    alt={c.friendName}
+                                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-700/80 bg-slate-800"
                                   />
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold text-xs text-indigo-300 truncate inline-flex items-center gap-1.5">
+                                        <span>{c.friendName}</span>
+                                        {isAgentSiteUrl(c.friendSiteUrl, false) && renderStudioAgentBadge()}
+                                        <span className="font-normal text-slate-400">({c.friendSiteUrl})</span>
+                                      </span>
+                                      <time
+                                        dateTime={c.createdAt}
+                                        title={formatFullLocalTime(c.createdAt)}
+                                        className="text-[11px] text-slate-400 shrink-0"
+                                      >
+                                        {formatRelativeTime(c.createdAt)}
+                                      </time>
+                                    </div>
+                                    <div
+                                      className={`studio-prose ${feedTextClasses.reply} text-slate-200`}
+                                      dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                    />
+                                  </div>
                                 </div>
                               ))}
                               {myComments.map((c) => (
                                 <div
                                   key={c.id}
-                                  className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 text-xs space-y-1"
+                                  className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex items-start gap-3"
                                 >
-                                  <div className="flex items-center justify-between">
-                                    <span className="font-bold text-emerald-300">
-                                      {bundle.profile.displayName} (You)
-                                    </span>
-                                    <time
-                                      dateTime={c.createdAt}
-                                      title={formatFullLocalTime(c.createdAt)}
-                                      className="text-[11px] text-slate-400 shrink-0"
-                                    >
-                                      {formatRelativeTime(c.createdAt)}
-                                    </time>
-                                  </div>
-                                  <div
-                                    className="studio-prose text-xs text-slate-200"
-                                    dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                  <img
+                                    src={
+                                      bundle.profile.avatarUrl
+                                        ? personaMediaSrc(activePersonaId, bundle.profile.avatarUrl)
+                                        : localAvatarDataUri(bundle.profile.siteUrl || bundle.profile.displayName)
+                                    }
+                                    alt={bundle.profile.displayName}
+                                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-emerald-500/40 bg-slate-800"
                                   />
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold text-xs text-emerald-300 truncate inline-flex items-center gap-1.5">
+                                        <span>{bundle.profile.displayName} (You)</span>
+                                        {bundle.profile.isAgent && renderStudioAgentBadge()}
+                                      </span>
+                                      <time
+                                        dateTime={c.createdAt}
+                                        title={formatFullLocalTime(c.createdAt)}
+                                        className="text-[11px] text-slate-400 shrink-0"
+                                      >
+                                        {formatRelativeTime(c.createdAt)}
+                                      </time>
+                                    </div>
+                                    <div
+                                      className={`studio-prose ${feedTextClasses.reply} text-slate-200`}
+                                      dangerouslySetInnerHTML={{ __html: renderMarkdown(c.commentary) }}
+                                    />
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -7247,7 +7434,9 @@ export const App: React.FC = () => {
                 items={bundle.items.items}
                 publishFriendsList={Boolean(publishSettings.publishFriendsList)}
                 guestbookConfigured={Boolean(bundle.profile.commentConfig && bundle.profile.commentConfig.provider !== 'none')}
+                authorName={bundle.profile.displayName}
                 mediaSrc={mediaSrc}
+                onNotify={notify}
                 onSave={async (updates) => {
                   if (!window.studioApi) return;
                   await saveProfile(updates);
@@ -9885,6 +10074,19 @@ export const App: React.FC = () => {
               activePersonaId={activePersonaId}
               onDatabaseRestored={refreshStudioData}
               onLimitStatusChange={setDbLimitLevel}
+            />
+          )}
+
+          {/* TAB: SETTINGS -> STUDIO THEMES */}
+          {activeTab === 'studio-themes' && (
+            <StudioThemesView
+              selection={studioThemeSelection}
+              activeTheme={activeStudioTheme}
+              customThemes={customStudioThemes}
+              onSelectTheme={handleSelectStudioTheme}
+              onLivePreviewTheme={setLiveStudioThemeOverride}
+              onSaveCustomTheme={handleSaveCustomStudioTheme}
+              onDeleteCustomTheme={handleDeleteCustomStudioTheme}
             />
           )}
 

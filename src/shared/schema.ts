@@ -259,15 +259,34 @@ export type PageStructure = z.infer<typeof PageStructureSchema>;
 export const LayoutRegionSchema = z.enum(['main', 'aside']);
 export type LayoutRegion = z.infer<typeof LayoutRegionSchema>;
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const OptionalHexColor = z.string().regex(HEX_COLOR_RE).optional().catch(undefined);
+
 /**
  * Look & feel options layered over the theme palette. Every field is optional and invalid values
  * are simply dropped (a friend's odd profile never fails to parse); missing means "as the theme".
  */
 export const AppearanceSchema = z
   .object({
-    accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().catch(undefined),
+    // Color palette tokens (strictly validated #RRGGBB hex)
+    accent: OptionalHexColor,
+    pageBg: OptionalHexColor,
+    pageBgSecondary: OptionalHexColor,
+    surfaceBg: OptionalHexColor,
+    headerBg: OptionalHexColor,
+    textColor: OptionalHexColor,
+    mutedTextColor: OptionalHexColor,
+    borderColor: OptionalHexColor,
+    linkColor: OptionalHexColor,
+    // Typography & spacing
     font: z.enum(['theme', 'sans', 'serif', 'rounded', 'mono']).optional().catch(undefined),
+    headingFont: z.enum(['inherit', 'sans', 'serif', 'rounded', 'mono']).optional().catch(undefined),
+    fontSize: z.enum(['compact', 'default', 'comfortable']).optional().catch(undefined),
+    density: z.enum(['compact', 'balanced', 'spacious']).optional().catch(undefined),
+    // Frames, surfaces & media chrome
     corners: z.enum(['sharp', 'rounded', 'soft']).optional().catch(undefined),
+    borderWidth: z.enum(['none', 'thin', 'medium', 'thick']).optional().catch(undefined),
+    shadow: z.enum(['none', 'subtle', 'elevated']).optional().catch(undefined),
     surface: z.enum(['card', 'flat']).optional().catch(undefined),
     bannerHeight: z.enum(['short', 'medium', 'tall']).optional().catch(undefined),
     avatarShape: z.enum(['rounded', 'circle']).optional().catch(undefined),
@@ -276,9 +295,64 @@ export const AppearanceSchema = z
     interactions: z.enum(['on', 'off']).optional().catch(undefined),
     /** Responsive base column structure for classic themes; missing means single column. */
     pageStructure: PageStructureSchema.optional().catch(undefined),
+    /** Optional display name of the active visual preset (informational only). */
+    themeName: z.string().max(80).optional().catch(undefined),
   })
   .catch({});
 export type Appearance = z.infer<typeof AppearanceSchema>;
+
+/**
+ * Strictly visual subset of Appearance exported inside portable `.webring-theme.json` files.
+ * Excludes structural layout, banner height, avatar shape, and personal content so teams keep
+ * their own branding in the header while sharing an identical visual style.
+ */
+export const VisualAppearanceSchema = z.object({
+  accent: OptionalHexColor,
+  pageBg: OptionalHexColor,
+  pageBgSecondary: OptionalHexColor,
+  surfaceBg: OptionalHexColor,
+  headerBg: OptionalHexColor,
+  textColor: OptionalHexColor,
+  mutedTextColor: OptionalHexColor,
+  borderColor: OptionalHexColor,
+  linkColor: OptionalHexColor,
+  font: z.enum(['theme', 'sans', 'serif', 'rounded', 'mono']).optional().catch(undefined),
+  headingFont: z.enum(['inherit', 'sans', 'serif', 'rounded', 'mono']).optional().catch(undefined),
+  fontSize: z.enum(['compact', 'default', 'comfortable']).optional().catch(undefined),
+  density: z.enum(['compact', 'balanced', 'spacious']).optional().catch(undefined),
+  corners: z.enum(['sharp', 'rounded', 'soft']).optional().catch(undefined),
+  borderWidth: z.enum(['none', 'thin', 'medium', 'thick']).optional().catch(undefined),
+  shadow: z.enum(['none', 'subtle', 'elevated']).optional().catch(undefined),
+  surface: z.enum(['card', 'flat']).optional().catch(undefined),
+  background: z.enum(['theme', 'gradient', 'banner-blur']).optional().catch(undefined),
+});
+export type VisualAppearance = z.infer<typeof VisualAppearanceSchema>;
+
+export const SITE_THEME_PACKAGE_FORMAT = 'webring-site-theme' as const;
+export const SITE_THEME_PACKAGE_VERSION = '1.0' as const;
+
+export const SiteThemePackageSchema = z.object({
+  format: z.literal(SITE_THEME_PACKAGE_FORMAT),
+  schemaVersion: z.string().default(SITE_THEME_PACKAGE_VERSION),
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(240).default(''),
+  author: z.string().trim().max(80).default(''),
+  createdAt: z.string().optional(),
+  appearance: VisualAppearanceSchema,
+});
+export type SiteThemePackage = z.infer<typeof SiteThemePackageSchema>;
+
+export interface SavedSiteTheme {
+  id: string;
+  name: string;
+  description: string;
+  author?: string;
+  category: 'curated' | 'classic' | 'social' | 'custom';
+  /** Optional legacy baseTheme associated with classic/social built-in skins. */
+  recommendedShellTheme?: ProfileTheme;
+  createdAt?: string;
+  appearance: VisualAppearance;
+}
 
 const LinkEntrySchema = z.object({ label: z.string().max(80), url: z.string().max(2048) });
 const blockBase = {
@@ -697,6 +771,8 @@ export const FriendConnectionSchema = z.object({
   visibility: FriendVisibilitySchema.default('private').optional(),
   /** True when this friend is part of "Your Circle" (inner circle directory & Neighborhood Feed filter). */
   inCircle: z.boolean().default(false).optional(),
+  /** True when this friend's verified profile.json has isAgent: true. */
+  isAgent: z.boolean().optional(),
   /** Cached secondary mirror URLs advertised in this friend's signed profile.json / did.json. */
   mirrorUrls: z.array(z.string()).max(3).optional(),
   pinnedPublicKeyPem: z.string().optional(),

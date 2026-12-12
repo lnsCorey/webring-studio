@@ -1157,26 +1157,61 @@ ${TEMPLATE_CSS}${appearance.interactions === 'off' ? '' : ENHANCEMENTS_CSS}
 
       // Look & feel (also set on <body> at publish; re-applied in case live profile.json differs)
       const ALLOWED_STRUCTURES = ['two-equal', 'sidebar-right', 'sidebar-left'];
+      const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+      function hexLum(hex) {
+        const n = parseInt(hex.slice(1), 16);
+        return (0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255)) / 255;
+      }
       function applyAppearance(a) {
         a = a || {};
         const body = document.body;
         const set = (key, value) => value ? body.setAttribute('data-' + key, value) : body.removeAttribute('data-' + key);
         const allow = (v, list) => (typeof v === 'string' && list.includes(v) ? v : '');
+        const setColorVar = (prop, value) => {
+          if (HEX_RE.test(value || '')) {
+            body.style.setProperty(prop, value);
+            return true;
+          }
+          body.style.removeProperty(prop);
+          return false;
+        };
         set('font', allow(a.font, ['sans', 'serif', 'rounded', 'mono']));
+        set('heading-font', allow(a.headingFont, ['sans', 'serif', 'rounded', 'mono']));
+        set('font-size', allow(a.fontSize, ['compact', 'comfortable']));
+        set('density', allow(a.density, ['compact', 'spacious']));
         set('corners', allow(a.corners, ['sharp', 'soft']));
+        set('border-width', allow(a.borderWidth, ['none', 'thin', 'medium', 'thick']));
+        set('shadow', allow(a.shadow, ['none', 'subtle', 'elevated']));
         set('surface', a.surface === 'flat' ? 'flat' : '');
         set('banner', allow(a.bannerHeight, ['short', 'tall']));
         set('avatar', a.avatarShape === 'circle' ? 'circle' : '');
         set('background', allow(a.background, ['gradient', 'banner-blur']));
         set('structure', allow(a.pageStructure, ALLOWED_STRUCTURES));
-        if (/^#[0-9a-fA-F]{6}$/.test(a.accent || '')) {
-          const n = parseInt(a.accent.slice(1), 16);
-          const luminance = (0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255)) / 255;
+        if (HEX_RE.test(a.accent || '')) {
           body.setAttribute('data-accent', '');
           body.style.setProperty('--accent', a.accent);
-          body.style.setProperty('--accent-ink', luminance > 0.6 ? '#0b1020' : '#ffffff');
+          body.style.setProperty('--accent-ink', hexLum(a.accent) > 0.6 ? '#0b1020' : '#ffffff');
         } else {
           body.removeAttribute('data-accent');
+          body.style.removeProperty('--accent');
+          body.style.removeProperty('--accent-ink');
+        }
+        let hasPalette = false;
+        if (setColorVar('--wr-page-bg', a.pageBg)) hasPalette = true;
+        if (setColorVar('--wr-page-bg-2', a.pageBgSecondary)) hasPalette = true;
+        if (setColorVar('--wr-surface-bg', a.surfaceBg)) hasPalette = true;
+        if (setColorVar('--wr-header-bg', a.headerBg)) hasPalette = true;
+        if (setColorVar('--wr-text', a.textColor)) hasPalette = true;
+        if (setColorVar('--wr-muted', a.mutedTextColor)) hasPalette = true;
+        if (setColorVar('--wr-border', a.borderColor)) hasPalette = true;
+        if (setColorVar('--wr-link', a.linkColor)) hasPalette = true;
+        if (hasPalette) {
+          body.setAttribute('data-custom-palette', '');
+          if (HEX_RE.test(a.pageBg || '')) {
+            body.classList.toggle('tpl-light', hexLum(a.pageBg) > 0.55);
+          }
+        } else {
+          body.removeAttribute('data-custom-palette');
         }
         const banner = String(profile.bannerUrl || '');
         if (a.background === 'banner-blur' && /^(https?:\\/\\/|media\\/|\\.\\/)/i.test(banner) && !/["'()\\\\\\s]/.test(banner)) {
@@ -1737,7 +1772,10 @@ ${AVATAR_PAGE_SCRIPT}
           <a href="\${safeUrl(friend.siteUrl)}" target="_blank" rel="noopener noreferrer" class="card-surface rounded-xl p-3.5 flex items-center gap-3 hover:border-indigo-400/50 transition">
             <img src="\${esc(safeAvatarUrl(friend.avatarUrl, friend.siteUrl) || localAvatarDataUri(friend.siteUrl))}" referrerpolicy="no-referrer" alt="" class="w-12 h-12 rounded-full object-cover border border-white/20" />
             <div class="min-w-0 flex-1">
-              <h4 class="font-bold text-sm truncate">\${esc(friend.displayName)}</h4>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <h4 class="font-bold text-sm truncate">\${esc(friend.displayName)}</h4>
+                \${friend.isAgent ? \`<span class="wr-agent-badge shrink-0" role="note" aria-label="Agent-managed profile" title="This profile is managed by an AI agent"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span>Agent</span></span>\` : ''}
+              </div>
               <p class="text-xs opacity-70 truncate">\${esc(friend.siteUrl)}</p>
               <div class="flex flex-wrap gap-1 mt-1">
                 \${(friend.relationship || []).map(rel => \`<span class="accent-soft text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">\${esc(rel)}</span>\`).join('')}
@@ -2285,13 +2323,34 @@ ${AVATAR_PAGE_SCRIPT}
   /** Look & feel as <body> attributes, so the published page is styled before its script runs. */
   private appearanceAttributes(appearance: Appearance): string {
     const attrs: string[] = [];
+    const styleProps: string[] = [];
+    const hexRe = /^#[0-9a-fA-F]{6}$/;
     const allowedFonts = new Set(['sans', 'serif', 'rounded', 'mono']);
+    const allowedFontSizes = new Set(['compact', 'comfortable']);
+    const allowedDensities = new Set(['compact', 'spacious']);
     const allowedCorners = new Set(['sharp', 'soft']);
+    const allowedBorders = new Set(['none', 'thin', 'medium', 'thick']);
+    const allowedShadows = new Set(['none', 'subtle', 'elevated']);
     const allowedBanners = new Set(['short', 'tall']);
     const allowedBackgrounds = new Set(['gradient', 'banner-blur']);
     const allowedStructures = new Set(['two-equal', 'sidebar-right', 'sidebar-left']);
     if (appearance.font && allowedFonts.has(appearance.font)) attrs.push(`data-font="${appearance.font}"`);
+    if (appearance.headingFont && allowedFonts.has(appearance.headingFont)) {
+      attrs.push(`data-heading-font="${appearance.headingFont}"`);
+    }
+    if (appearance.fontSize && allowedFontSizes.has(appearance.fontSize)) {
+      attrs.push(`data-font-size="${appearance.fontSize}"`);
+    }
+    if (appearance.density && allowedDensities.has(appearance.density)) {
+      attrs.push(`data-density="${appearance.density}"`);
+    }
     if (appearance.corners && allowedCorners.has(appearance.corners)) attrs.push(`data-corners="${appearance.corners}"`);
+    if (appearance.borderWidth && allowedBorders.has(appearance.borderWidth)) {
+      attrs.push(`data-border-width="${appearance.borderWidth}"`);
+    }
+    if (appearance.shadow && allowedShadows.has(appearance.shadow)) {
+      attrs.push(`data-shadow="${appearance.shadow}"`);
+    }
     if (appearance.surface === 'flat') attrs.push('data-surface="flat"');
     if (appearance.bannerHeight && allowedBanners.has(appearance.bannerHeight)) attrs.push(`data-banner="${appearance.bannerHeight}"`);
     if (appearance.avatarShape === 'circle') attrs.push('data-avatar="circle"');
@@ -2299,11 +2358,31 @@ ${AVATAR_PAGE_SCRIPT}
     if (appearance.pageStructure && allowedStructures.has(appearance.pageStructure)) {
       attrs.push(`data-structure="${appearance.pageStructure}"`);
     }
-    if (appearance.accent && /^#[0-9a-fA-F]{6}$/.test(appearance.accent)) {
+    if (appearance.accent && hexRe.test(appearance.accent)) {
       const n = parseInt(appearance.accent.slice(1), 16);
       const luminance = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-      attrs.push('data-accent', `style="--accent: ${appearance.accent}; --accent-ink: ${luminance > 0.6 ? '#0b1020' : '#ffffff'}"`);
+      attrs.push('data-accent');
+      styleProps.push(`--accent: ${appearance.accent}`, `--accent-ink: ${luminance > 0.6 ? '#0b1020' : '#ffffff'}`);
     }
+    const paletteMap: Array<[string, string | undefined]> = [
+      ['--wr-page-bg', appearance.pageBg],
+      ['--wr-page-bg-2', appearance.pageBgSecondary],
+      ['--wr-surface-bg', appearance.surfaceBg],
+      ['--wr-header-bg', appearance.headerBg],
+      ['--wr-text', appearance.textColor],
+      ['--wr-muted', appearance.mutedTextColor],
+      ['--wr-border', appearance.borderColor],
+      ['--wr-link', appearance.linkColor],
+    ];
+    let hasPalette = false;
+    for (const [prop, val] of paletteMap) {
+      if (val && hexRe.test(val)) {
+        styleProps.push(`${prop}: ${val}`);
+        hasPalette = true;
+      }
+    }
+    if (hasPalette) attrs.push('data-custom-palette');
+    if (styleProps.length) attrs.push(`style="${styleProps.join('; ')}"`);
     return attrs.length ? ` ${attrs.join(' ')}` : '';
   }
 

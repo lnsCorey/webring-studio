@@ -81,6 +81,13 @@ import {
   setProfileImageFromFile,
 } from './services/mediaLibrary';
 import {
+  deleteCustomSiteTheme,
+  listSiteThemes,
+  parseThemePackage,
+  saveCustomSiteTheme,
+  serializeThemePackage,
+} from './services/themeLibrary';
+import {
   isSafeSandboxDir,
   markFirstLaunchWelcomeSeen,
   SANDBOX_DIR_PREFIX,
@@ -951,6 +958,98 @@ function registerIpcHandlers() {
   ipcMain.handle('studio:preview-first-launch-welcome', async () => {
     await showFirstLaunchWelcome(assetPath('first-launch-welcome.html'));
     return { ok: true };
+  });
+
+  // Unified Site Theme Library (shared across all personas in userData/saved-themes.json)
+  ipcMain.handle('studio:list-site-themes', () => {
+    return listSiteThemes(app.getPath('userData'));
+  });
+
+  ipcMain.handle(
+    'studio:save-site-theme',
+    (
+      _e,
+      input: {
+        id?: string;
+        name: string;
+        description?: string;
+        author?: string;
+        appearance: Record<string, unknown>;
+      }
+    ) => {
+      const saved = saveCustomSiteTheme(app.getPath('userData'), input);
+      return { ok: true, saved, ...listSiteThemes(app.getPath('userData')) };
+    }
+  );
+
+  ipcMain.handle('studio:delete-site-theme', (_e, themeId: string) => {
+    const deleted = deleteCustomSiteTheme(app.getPath('userData'), String(themeId || ''));
+    return { ok: deleted, ...listSiteThemes(app.getPath('userData')) };
+  });
+
+  ipcMain.handle(
+    'studio:export-site-theme',
+    async (
+      _e,
+      input: {
+        name: string;
+        description?: string;
+        author?: string;
+        appearance: Record<string, unknown>;
+      }
+    ) => {
+      const slug =
+        (input.name || 'webring-theme')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'webring-theme';
+      const defaultPath = path.join(app.getPath('documents'), `${slug}.webring-theme.json`);
+      const dialogOpts = {
+        title: 'Export Webring Site Theme',
+        defaultPath,
+        filters: [{ name: 'Webring Theme (*.webring-theme.json)', extensions: ['json'] }],
+      };
+      const picked = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+        : await dialog.showSaveDialog(dialogOpts);
+      if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+      const outPath = picked.filePath.endsWith('.json')
+        ? picked.filePath
+        : `${picked.filePath}.webring-theme.json`;
+      const jsonText = serializeThemePackage(input);
+      fs.writeFileSync(outPath, jsonText, 'utf8');
+      return { ok: true, filePath: outPath };
+    }
+  );
+
+  ipcMain.handle('studio:import-site-theme', async (_e, options?: { saveToLibrary?: boolean }) => {
+    const dialogOpts = {
+      title: 'Import Webring Site Theme',
+      properties: ['openFile' as const],
+      filters: [{ name: 'Webring Theme (*.webring-theme.json)', extensions: ['json'] }],
+    };
+    const picked = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (picked.canceled || !picked.filePaths?.length) return { ok: false, canceled: true };
+    const raw = fs.readFileSync(picked.filePaths[0], 'utf8');
+    const parsed = parseThemePackage(raw);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    let saved = null;
+    if (options?.saveToLibrary !== false) {
+      saved = saveCustomSiteTheme(app.getPath('userData'), {
+        name: parsed.theme.name,
+        description: parsed.theme.description,
+        author: parsed.theme.author,
+        appearance: parsed.theme.appearance,
+      });
+    }
+    return {
+      ok: true,
+      theme: parsed.theme,
+      saved,
+      ...listSiteThemes(app.getPath('userData')),
+    };
   });
 
   ipcMain.handle('studio:quit-and-clean-sandbox', () => {

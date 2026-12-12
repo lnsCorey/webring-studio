@@ -103,6 +103,51 @@ export const TEMPLATE_CSS = String.raw`
     .wr-agent-badge svg { width: 0.85rem; height: 0.85rem; flex-shrink: 0; }
     body.tpl-light .wr-agent-badge, body.theme-facepace .wr-agent-badge, body.theme-editorial-paper .wr-agent-badge, body.theme-clean-paper .wr-agent-badge { background: #ecfeff; border-color: #0891b2; color: #155e75; }
 
+    /* Holistic Site Theme custom token overrides (applied across all 6 layout shells) */
+    body[data-custom-palette] {
+      background: var(--wr-page-bg, inherit) !important;
+      color: var(--wr-text, inherit) !important;
+      --tpl-line: var(--wr-border, rgba(148, 163, 184, 0.25));
+    }
+    body[data-custom-palette][data-background="gradient"] {
+      background: linear-gradient(155deg, var(--wr-page-bg, #090d16), var(--wr-page-bg-2, var(--wr-surface-bg, #0f172a))) !important;
+    }
+    body[data-custom-palette] .card-surface,
+    body[data-custom-palette] .td-col,
+    body[data-custom-palette] .xs-head,
+    body[data-custom-palette] .tt-head {
+      background: var(--wr-surface-bg, inherit) !important;
+      color: var(--wr-text, inherit) !important;
+      border-color: var(--wr-border, var(--tpl-line)) !important;
+    }
+    body[data-custom-palette] .fp-topbar {
+      background: var(--wr-header-bg, var(--accent, var(--tpl-accent))) !important;
+    }
+    body[data-custom-palette] .tpl-muted,
+    body[data-custom-palette] .opacity-70,
+    body[data-custom-palette] .opacity-75,
+    body[data-custom-palette] .opacity-80 {
+      color: var(--wr-muted, inherit);
+    }
+    body[data-custom-palette] a:not(.accent-solid):not(.tpl-btn-solid):not(.wr-no-link-color) {
+      color: var(--wr-link, var(--accent, inherit));
+    }
+    body[data-heading-font="sans"] h1, body[data-heading-font="sans"] h2, body[data-heading-font="sans"] h3 { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body[data-heading-font="serif"] h1, body[data-heading-font="serif"] h2, body[data-heading-font="serif"] h3 { font-family: Georgia, Cambria, "Times New Roman", serif; }
+    body[data-heading-font="rounded"] h1, body[data-heading-font="rounded"] h2, body[data-heading-font="rounded"] h3 { font-family: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif; }
+    body[data-heading-font="mono"] h1, body[data-heading-font="mono"] h2, body[data-heading-font="mono"] h3 { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    body[data-font-size="compact"] { font-size: 0.92rem; }
+    body[data-font-size="comfortable"] { font-size: 1.07rem; }
+    body[data-density="compact"] .card-surface { padding: 0.85rem 1rem; }
+    body[data-density="spacious"] .card-surface { padding: 1.6rem 1.85rem; }
+    body[data-border-width="none"] .card-surface { border-width: 0 !important; }
+    body[data-border-width="thin"] .card-surface { border-width: 1px !important; }
+    body[data-border-width="medium"] .card-surface { border-width: 2px !important; }
+    body[data-border-width="thick"] .card-surface { border-width: 3px !important; }
+    body[data-shadow="none"] .card-surface { box-shadow: none !important; }
+    body[data-shadow="subtle"] .card-surface { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important; }
+    body[data-shadow="elevated"] .card-surface { box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28) !important; }
+
     /* Facepace: cover, intro sidebar and post cards */
     body.theme-facepace { --tpl-accent: #3460d4; --tpl-line: #dfe3ea; background: #eef1f6; color: #1c2433; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     body.theme-facepace .card-surface { background: #ffffff; border: 1px solid #dfe3ea; color: #1c2433; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); }

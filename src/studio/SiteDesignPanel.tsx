@@ -1,5 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeftRight, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  Download,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Palette,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   AlbumItem,
   Appearance,
@@ -11,6 +25,7 @@ import {
   MAX_LAYOUT_BLOCKS,
   PageStructure,
   ProfileTheme,
+  SavedSiteTheme,
   SharedItem,
   THEME_LABELS,
 } from '../shared/schema';
@@ -32,8 +47,10 @@ interface SiteDesignPanelProps {
   items: SharedItem[];
   publishFriendsList: boolean;
   guestbookConfigured: boolean;
+  authorName?: string;
   mediaSrc: (url: string) => string;
   onSave: (updates: DesignUpdate) => Promise<void>;
+  onNotify?: (message: string) => void;
 }
 
 type ThumbShape = 'stack' | 'sidebar' | 'deck' | 'rails' | 'grid' | 'reel';
@@ -237,6 +254,13 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
   const [appearance, setAppearance] = useState<Appearance>(props.appearance || {});
   const [layout, setLayout] = useState<LayoutBlock[]>(props.layout ?? DEFAULT_LAYOUT);
   const [designTab, setDesignTab] = useState<'templates' | 'styling' | 'layout'>('templates');
+  const [themeCategory, setThemeCategory] = useState<'all' | 'curated' | 'custom' | 'skins'>('all');
+  const [builtInThemes, setBuiltInThemes] = useState<SavedSiteTheme[]>([]);
+  const [customThemes, setCustomThemes] = useState<SavedSiteTheme[]>([]);
+  const [showSaveThemeForm, setShowSaveThemeForm] = useState(false);
+  const [saveThemeName, setSaveThemeName] = useState('');
+  const [saveThemeDesc, setSaveThemeDesc] = useState('');
+  const [themeNotice, setThemeNotice] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragBlockId, setDragBlockId] = useState<string | null>(null);
@@ -384,6 +408,113 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
     queueSave({ theme: id }, 100);
   };
 
+  useEffect(() => {
+    void window.studioApi?.listSiteThemes?.().then((res) => {
+      if (res?.builtIn) setBuiltInThemes(res.builtIn);
+      if (res?.custom) setCustomThemes(res.custom);
+    });
+  }, []);
+
+  const applyVisualTheme = (preset: SavedSiteTheme) => {
+    // Preserve layout structure, banner height, avatar shape, and interactive toggles;
+    // replace strictly visual tokens cleanly with the chosen theme's palette & typography.
+    const next: Appearance = {
+      ...(appearance.pageStructure ? { pageStructure: appearance.pageStructure } : {}),
+      ...(appearance.bannerHeight ? { bannerHeight: appearance.bannerHeight } : {}),
+      ...(appearance.avatarShape ? { avatarShape: appearance.avatarShape } : {}),
+      ...(appearance.interactions ? { interactions: appearance.interactions } : {}),
+      ...preset.appearance,
+      themeName: preset.name,
+    };
+    setAppearance(next);
+    queueSave({ appearance: next }, 100);
+    setThemeNotice(`Applied "${preset.name}" visual theme.`);
+    props.onNotify?.(`Applied "${preset.name}" theme.`);
+  };
+
+  const resetCustomPalette = () => {
+    const next: Appearance = { ...appearance };
+    delete next.pageBg;
+    delete next.pageBgSecondary;
+    delete next.surfaceBg;
+    delete next.headerBg;
+    delete next.textColor;
+    delete next.mutedTextColor;
+    delete next.borderColor;
+    delete next.linkColor;
+    delete next.accent;
+    delete next.themeName;
+    setAppearance(next);
+    queueSave({ appearance: next }, 100);
+    setThemeNotice('Palette reset to base shell defaults.');
+  };
+
+  const handleSaveToLibrary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = saveThemeName.trim();
+    if (!trimmed || !window.studioApi?.saveSiteTheme) return;
+    const res = await window.studioApi.saveSiteTheme({
+      name: trimmed,
+      description: saveThemeDesc.trim(),
+      author: props.authorName || '',
+      appearance: appearance as Record<string, unknown>,
+    });
+    if (res?.ok) {
+      if (res.builtIn) setBuiltInThemes(res.builtIn);
+      if (res.custom) setCustomThemes(res.custom);
+      setSaveThemeName('');
+      setSaveThemeDesc('');
+      setShowSaveThemeForm(false);
+      updateAppearance({ themeName: res.saved.name });
+      setThemeNotice(`Saved "${res.saved.name}" to your shared Theme Library.`);
+      props.onNotify?.(`Saved "${res.saved.name}" to your Theme Library.`);
+    }
+  };
+
+  const handleExportTheme = async (target?: SavedSiteTheme) => {
+    if (!window.studioApi?.exportSiteTheme) return;
+    const res = await window.studioApi.exportSiteTheme({
+      name: target?.name || appearance.themeName || `${THEME_LABELS[theme]} Custom`,
+      description: target?.description || '',
+      author: target?.author || props.authorName || '',
+      appearance: (target?.appearance || appearance) as Record<string, unknown>,
+    });
+    if (res?.ok && res.filePath) {
+      setThemeNotice(`Exported theme to ${res.filePath}`);
+      props.onNotify?.(`Theme exported to ${res.filePath}`);
+    }
+  };
+
+  const handleImportTheme = async () => {
+    if (!window.studioApi?.importSiteTheme) return;
+    const res = await window.studioApi.importSiteTheme({ saveToLibrary: true });
+    if (res?.canceled) return;
+    if (!res?.ok || !res.theme) {
+      setThemeNotice(res?.error || 'Could not import theme file.');
+      props.onNotify?.(res?.error || 'Could not import theme file.');
+      return;
+    }
+    if (res.builtIn) setBuiltInThemes(res.builtIn);
+    if (res.custom) setCustomThemes(res.custom);
+    applyVisualTheme(
+      res.saved || {
+        id: 'imported',
+        name: res.theme.name,
+        description: res.theme.description || '',
+        author: res.theme.author,
+        category: 'custom',
+        appearance: res.theme.appearance,
+      }
+    );
+  };
+
+  const handleDeleteCustomTheme = async (t: SavedSiteTheme) => {
+    if (!window.studioApi?.deleteSiteTheme) return;
+    const res = await window.studioApi.deleteSiteTheme(t.id);
+    if (res?.custom) setCustomThemes(res.custom);
+    setThemeNotice(`Removed "${t.name}" from your saved themes.`);
+  };
+
   // Reorders blocks by the template's suggestion; nothing is added, removed or hidden
   const applySuggestedOrder = () => {
     const order = themeOption.suggestedOrder;
@@ -395,7 +526,44 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
     const next = layout.map((b, i) => ({ b, i })).sort((x, y) => rank(x.b) - rank(y.b) || x.i - y.i).map((x) => x.b);
     updateLayout(next, 200);
   };
-  const accentContrast = appearance.accent ? contrastRatio(appearance.accent, themeBackground) : null;
+  const effectivePageBg = appearance.pageBg || themeBackground;
+  const effectiveSurfaceBg = appearance.surfaceBg || themeOption.surface;
+  const effectiveText = appearance.textColor || themeOption.ink;
+  const accentContrast = appearance.accent ? contrastRatio(appearance.accent, effectivePageBg) : null;
+  const textOnSurfaceContrast = contrastRatio(effectiveText, effectiveSurfaceBg);
+  const textOnPageContrast = contrastRatio(effectiveText, effectivePageBg);
+  const hasContrastWarning =
+    (accentContrast !== null && accentContrast < 3) ||
+    textOnSurfaceContrast < 4.5 ||
+    textOnPageContrast < 4.5;
+
+  const autoFixTextContrast = () => {
+    const whiteScore = contrastRatio('#ffffff', effectiveSurfaceBg);
+    const darkScore = contrastRatio('#0f172a', effectiveSurfaceBg);
+    const nextText = whiteScore >= darkScore ? '#ffffff' : '#0f172a';
+    const nextMuted = whiteScore >= darkScore ? '#cbd5e1' : '#475569';
+    updateAppearance({ textColor: nextText, mutedTextColor: nextMuted });
+  };
+
+  const allLibraryThemes: SavedSiteTheme[] = [
+    ...customThemes,
+    ...builtInThemes,
+  ];
+  const filteredLibraryThemes = allLibraryThemes.filter((t) => {
+    if (themeCategory === 'curated') return t.category === 'curated';
+    if (themeCategory === 'custom') return t.category === 'custom';
+    if (themeCategory === 'skins') return t.category === 'classic' || t.category === 'social';
+    return true;
+  });
+
+  const SHELL_OPTIONS: Array<{ id: ProfileTheme; label: string; hint: string; shape: ThumbShape }> = [
+    { id: 'neo-webring', label: 'Classic Stack', hint: 'Standard vertical or multi-column', shape: 'stack' },
+    { id: 'facepace', label: 'Sidebar Wall', hint: 'Cover photo + intro sidebar', shape: 'sidebar' },
+    { id: 'tweetdeck', label: 'Column Deck', hint: 'Horizontal column per block', shape: 'deck' },
+    { id: 'xtraspecial', label: '3-Column Rails', hint: 'Timeline between side rails', shape: 'rails' },
+    { id: 'instapick', label: 'Photo Grid', hint: 'Highlights + square photo grid', shape: 'grid' },
+    { id: 'tiktalk', label: 'Vertical Reel', hint: 'Centered vertical stream', shape: 'reel' },
+  ];
 
   const featuredOptions = [
     ...props.items.filter((i) => i.type !== 'comment').map((i) => ({ value: i.canonicalUrl, label: `${i.type}: ${i.title}` })),
@@ -596,68 +764,328 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
       <HorizontalTabs
         ariaLabel="Site design sections"
         tabs={[
-          { id: 'templates', label: 'Templates' },
-          { id: 'styling', label: 'Styling', alert: Boolean(accentContrast !== null && accentContrast < 3) },
-          { id: 'layout', label: 'Page Layout', badge: layout.length },
+          { id: 'templates', label: 'Theme Library', badge: customThemes.length || undefined },
+          { id: 'styling', label: 'Style Editor', alert: hasContrastWarning },
+          { id: 'layout', label: 'Layout', badge: layout.length },
         ]}
         activeId={designTab}
         onChange={(id) => setDesignTab(id as 'templates' | 'styling' | 'layout')}
       />
 
-      {/* Tab 1: Templates */}
+      {/* Tab 1: Unified Theme Library */}
       {designTab === 'templates' && (
         <div className="space-y-3">
-          {(
-            [
-              ['classic', 'Classic themes', 'Colours and fonts over the standard page.'],
-              ['social', 'Social-style templates', 'These also rearrange the page. Your blocks keep their order within it.'],
-            ] as const
-          ).map(([group, heading, note]) => (
-            <div key={group}>
-              <p className="text-xs font-semibold text-slate-300">{heading}</p>
-              <p className="text-[11px] text-slate-400 mb-1.5">{note}</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 gap-2" role="radiogroup" aria-label={heading}>
-                {THEMES.filter((t) => t.group === group).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={theme === t.id}
-                    onClick={() => chooseTheme(t.id)}
-                    className={`text-left p-1.5 rounded-lg border ${theme === t.id ? 'border-indigo-400 bg-indigo-500/10' : 'border-slate-800 hover:border-slate-600'}`}
-                  >
-                    <ThemeThumb option={t} />
-                    <span className="block text-xs font-semibold text-slate-100 mt-1">{THEME_LABELS[t.id]}</span>
-                    <span className="block text-[10px] text-slate-400 leading-tight">{t.hint}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {themeOption.suggestedOrder && (
+          <p className="text-[11px] text-slate-400">
+            Visual themes style colors, typography, borders, and surfaces across any layout shell while keeping your top banner and avatar intact.
+          </p>
+
+          {/* Export / Import / Save actions */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={applySuggestedOrder}
-              className="text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-300"
+              onClick={() => {
+                setSaveThemeName(appearance.themeName || '');
+                setShowSaveThemeForm((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
             >
-              Use {THEME_LABELS[theme]}'s suggested block order
+              <Save className="w-3 h-3" aria-hidden="true" />
+              <span>Save Current</span>
             </button>
+            <button
+              type="button"
+              onClick={() => void handleImportTheme()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            >
+              <Upload className="w-3 h-3" aria-hidden="true" />
+              <span>Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportTheme()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            >
+              <Download className="w-3 h-3" aria-hidden="true" />
+              <span>Export</span>
+            </button>
+          </div>
+
+          {showSaveThemeForm && (
+            <form
+              onSubmit={(e) => void handleSaveToLibrary(e)}
+              className="p-2.5 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2"
+            >
+              <p className="text-[11px] font-semibold text-indigo-300">
+                Save to Shared Theme Library (available to all Personas)
+              </p>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={saveThemeName}
+                onChange={(e) => setSaveThemeName(e.target.value)}
+                placeholder="Theme name (e.g. Acme Team Dark)"
+                aria-label="Theme name"
+                className={inputClass}
+              />
+              <input
+                type="text"
+                maxLength={240}
+                value={saveThemeDesc}
+                onChange={(e) => setSaveThemeDesc(e.target.value)}
+                placeholder="Short description (optional)"
+                aria-label="Theme description"
+                className={inputClass}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  Save Theme
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveThemeForm(false)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-200"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {themeNotice && (
+            <p role="status" aria-live="polite" className="text-[11px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-2.5 py-1.5">
+              {themeNotice}
+            </p>
+          )}
+
+          {/* Category filter pills */}
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter theme library">
+            {(
+              [
+                ['all', `All (${allLibraryThemes.length})`],
+                ['curated', 'Curated (7)'],
+                ['custom', `Saved (${customThemes.length})`],
+                ['skins', 'Classic & Social'],
+              ] as const
+            ).map(([cat, label]) => (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={themeCategory === cat}
+                onClick={() => setThemeCategory(cat)}
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition ${
+                  themeCategory === cat
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {filteredLibraryThemes.length === 0 ? (
+            <p className="text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+              No saved custom themes yet. Customize colors in <strong>Style Editor</strong> and click <strong>Save Current</strong>, or <strong>Import</strong> a <code>.webring-theme.json</code> file.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 max-h-[28rem] overflow-y-auto pr-0.5">
+              {filteredLibraryThemes.map((preset) => {
+                const isSelected = appearance.themeName === preset.name;
+                const bg = preset.appearance.pageBg || '#0f172a';
+                const surf = preset.appearance.surfaceBg || '#1e293b';
+                const txt = preset.appearance.textColor || '#f8fafc';
+                const acc = preset.appearance.accent || '#6366f1';
+                const brd = preset.appearance.borderColor || '#334155';
+                return (
+                  <div
+                    key={preset.id}
+                    className={`rounded-xl border p-2.5 transition ${
+                      isSelected
+                        ? 'border-indigo-400 bg-indigo-500/10'
+                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => applyVisualTheme(preset)}
+                        className="flex-1 text-left min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 rounded"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-slate-100 truncate">{preset.name}</span>
+                          {preset.category === 'custom' && (
+                            <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-bold">
+                              Saved
+                            </span>
+                          )}
+                        </div>
+                        {preset.description && (
+                          <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">{preset.description}</p>
+                        )}
+                      </button>
+
+                      {/* Mini visual swatch preview */}
+                      <div
+                        aria-hidden="true"
+                        className="flex items-center gap-0.5 p-1 rounded-md border shrink-0"
+                        style={{ background: bg, borderColor: brd }}
+                      >
+                        <span className="w-3.5 h-3.5 rounded-sm border" style={{ background: surf, borderColor: brd }} />
+                        <span className="w-3.5 h-3.5 rounded-sm" style={{ background: acc }} />
+                        <span className="w-3.5 h-3.5 rounded-sm border border-black/15" style={{ background: txt }} />
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => applyVisualTheme(preset)}
+                        className="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 hover:underline"
+                      >
+                        {isSelected ? 'Active theme' : 'Apply theme'}
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleExportTheme(preset)}
+                          title={`Export ${preset.name} as .webring-theme.json`}
+                          aria-label={`Export ${preset.name}`}
+                          className="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800"
+                        >
+                          <Download className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                        {preset.category === 'custom' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCustomTheme(preset)}
+                            title={`Delete ${preset.name}`}
+                            aria-label={`Delete ${preset.name}`}
+                            className="p-1 rounded text-rose-300 hover:text-rose-200 hover:bg-slate-800"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* Tab 2: Styling */}
+      {/* Tab 2: Holistic Style Editor */}
       {designTab === 'styling' && (
         <div className="space-y-4">
+          {/* Live WCAG Contrast Summary */}
+          <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-200 inline-flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+                <span>WCAG Contrast Check</span>
+              </span>
+              <button
+                type="button"
+                onClick={resetCustomPalette}
+                className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-slate-200"
+                title="Reset custom colors back to base shell defaults"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Reset colors</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <span
+                className={`px-2 py-0.5 rounded-full font-semibold ${
+                  textOnSurfaceContrast >= 7
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : textOnSurfaceContrast >= 4.5
+                      ? 'bg-cyan-500/15 text-cyan-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                Card text: {textOnSurfaceContrast.toFixed(1)}:1 ({textOnSurfaceContrast >= 7 ? 'AAA' : textOnSurfaceContrast >= 4.5 ? 'AA' : 'Low'})
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full font-semibold ${
+                  textOnPageContrast >= 7
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : textOnPageContrast >= 4.5
+                      ? 'bg-cyan-500/15 text-cyan-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                Page text: {textOnPageContrast.toFixed(1)}:1
+              </span>
+            </div>
+            {(textOnSurfaceContrast < 4.5 || textOnPageContrast < 4.5) && (
+              <button
+                type="button"
+                onClick={autoFixTextContrast}
+                className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline"
+              >
+                Auto-fix text contrast →
+              </button>
+            )}
+          </div>
+
+          {/* Holistic Palette Color Pickers */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-300">Theme Colors</p>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {(
+                [
+                  ['pageBg', 'Page background', effectivePageBg],
+                  ['surfaceBg', 'Card surface', effectiveSurfaceBg],
+                  ['textColor', 'Primary text', effectiveText],
+                  ['mutedTextColor', 'Muted text', appearance.mutedTextColor || '#94a3b8'],
+                  ['borderColor', 'Borders', appearance.borderColor || '#334155'],
+                  ['accent', 'Accent', appearance.accent || themeOption.accent],
+                  ['linkColor', 'Links', appearance.linkColor || appearance.accent || themeOption.accent],
+                  ['headerBg', 'Header tint', appearance.headerBg || effectiveSurfaceBg],
+                ] as const
+              ).map(([key, label, fallback]) => (
+                <label key={key} className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <span className="text-[11px] text-slate-300 truncate">{label}</span>
+                  <input
+                    type="color"
+                    aria-label={label}
+                    value={fallback}
+                    onChange={(e) => updateAppearance({ [key]: e.target.value } as Partial<Appearance>)}
+                    className="w-7 h-6 rounded bg-transparent border border-slate-700 cursor-pointer shrink-0"
+                  />
+                </label>
+              ))}
+            </div>
+            {appearance.background === 'gradient' && (
+              <label className="flex items-center justify-between gap-2 p-1.5 rounded-lg bg-slate-950/70 border border-slate-800 text-xs">
+                <span className="text-[11px] text-slate-300">Gradient end color</span>
+                <input
+                  type="color"
+                  aria-label="Gradient end color"
+                  value={appearance.pageBgSecondary || effectiveSurfaceBg}
+                  onChange={(e) => updateAppearance({ pageBgSecondary: e.target.value })}
+                  className="w-7 h-6 rounded bg-transparent border border-slate-700 cursor-pointer shrink-0"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* Quick Accent Swatches */}
           <div>
-            <p className="text-xs font-semibold text-slate-300 mb-1.5">Accent colour</p>
+            <p className="text-xs font-semibold text-slate-300 mb-1.5">Quick accent swatches</p>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => updateAppearance({ accent: undefined })}
                 className={`h-7 px-2 rounded-lg text-[10px] border ${!appearance.accent ? 'border-white' : 'border-slate-700'} bg-slate-950`}
               >
-                Theme
+                Auto
               </button>
               {ACCENTS.map((color) => (
                 <button
@@ -669,28 +1097,28 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
                   style={{ background: color }}
                 />
               ))}
-              <input
-                type="color"
-                aria-label="Custom accent colour"
-                value={appearance.accent || '#6366f1'}
-                onChange={(e) => updateAppearance({ accent: e.target.value })}
-                className="w-9 h-7 rounded-lg bg-transparent border border-slate-700 cursor-pointer"
-              />
             </div>
             {accentContrast !== null && accentContrast < 3 && (
               <p className="text-[11px] text-amber-300 mt-1.5">
-                This colour is hard to see on this theme's background (contrast {accentContrast.toFixed(1)}:1). Try a
-                {contrastRatio(themeBackground, '#000000') > contrastRatio(themeBackground, '#ffffff') ? ' darker' : ' lighter'} shade.
+                Accent contrast on page background is low ({accentContrast.toFixed(1)}:1). Try a
+                {contrastRatio(effectivePageBg, '#000000') > contrastRatio(effectivePageBg, '#ffffff') ? ' darker' : ' lighter'} shade.
               </p>
             )}
           </div>
+
+          {/* Typography, Spacing & Surface Controls */}
           <div className="grid grid-cols-2 gap-2.5 text-xs text-slate-400">
             {(
               [
-                ['font', 'Font', [['theme', 'As theme'], ['sans', 'Sans'], ['serif', 'Serif'], ['rounded', 'Rounded'], ['mono', 'Mono']]],
+                ['font', 'Body font', [['theme', 'As theme'], ['sans', 'Sans'], ['serif', 'Serif'], ['rounded', 'Rounded'], ['mono', 'Mono']]],
+                ['headingFont', 'Heading font', [['inherit', 'Same as body'], ['sans', 'Sans'], ['serif', 'Serif'], ['rounded', 'Rounded'], ['mono', 'Mono']]],
+                ['fontSize', 'Text size', [['default', 'Default'], ['compact', 'Compact'], ['comfortable', 'Comfortable']]],
+                ['density', 'Spacing density', [['balanced', 'Balanced'], ['compact', 'Compact'], ['spacious', 'Spacious']]],
                 ['corners', 'Corners', [['rounded', 'Rounded'], ['sharp', 'Sharp'], ['soft', 'Extra soft']]],
+                ['borderWidth', 'Border weight', [['thin', 'Thin (1px)'], ['none', 'None'], ['medium', 'Medium (2px)'], ['thick', 'Thick (3px)']]],
+                ['shadow', 'Card shadow', [['subtle', 'Subtle'], ['none', 'Flat (none)'], ['elevated', 'Elevated']]],
                 ['surface', 'Sections', [['card', 'Cards'], ['flat', 'Flat']]],
-                ['background', 'Background', [['theme', 'As theme'], ['gradient', 'Accent glow'], ['banner-blur', 'Blurred banner']]],
+                ['background', 'Background', [['theme', 'Solid'], ['gradient', 'Gradient'], ['banner-blur', 'Blurred banner']]],
                 ['bannerHeight', 'Banner height', [['medium', 'Medium'], ['short', 'Short'], ['tall', 'Tall']]],
                 ['avatarShape', 'Profile photo', [['rounded', 'Rounded square'], ['circle', 'Circle']]],
                 ['interactions', 'Interactive extras', [['on', 'On (lightbox, post view)'], ['off', 'Off']]],
@@ -716,6 +1144,57 @@ export function SiteDesignPanel(props: SiteDesignPanelProps) {
       {/* Tab 3: Page Layout */}
       {designTab === 'layout' && (
         <div className="space-y-3">
+          {/* Layout Shell Picker */}
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-slate-300">Layout shell</p>
+            <p className="text-[11px] text-slate-400">
+              Choose the structural arrangement of your profile. Your visual theme applies across every shell.
+            </p>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Layout shell">
+              {SHELL_OPTIONS.map((opt) => {
+                const isShellActive =
+                  opt.shape === 'stack' ? isClassicTheme : theme === opt.id;
+                const thumbOpt: ThemeOption = {
+                  id: opt.id,
+                  group: opt.shape === 'stack' ? 'classic' : 'social',
+                  hint: opt.hint,
+                  shape: opt.shape,
+                  background: effectivePageBg,
+                  surface: effectiveSurfaceBg,
+                  accent: appearance.accent || themeOption.accent,
+                  ink: effectiveText,
+                };
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isShellActive}
+                    onClick={() => chooseTheme(opt.id)}
+                    className={`text-left p-1.5 rounded-lg border transition ${
+                      isShellActive
+                        ? 'border-indigo-400 bg-indigo-500/10'
+                        : 'border-slate-800 hover:border-slate-600 bg-slate-950/50'
+                    }`}
+                  >
+                    <ThemeThumb option={thumbOpt} />
+                    <span className="block text-xs font-semibold text-slate-100 mt-1">{opt.label}</span>
+                    <span className="block text-[10px] text-slate-400 leading-tight">{opt.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {themeOption.suggestedOrder && (
+              <button
+                type="button"
+                onClick={applySuggestedOrder}
+                className="text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-slate-300"
+              >
+                Use {THEME_LABELS[theme]}&apos;s suggested block order
+              </button>
+            )}
+          </div>
+
           {/* Base Structure Picker */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
